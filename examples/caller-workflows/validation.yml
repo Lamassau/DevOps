@@ -1,0 +1,16 @@
+name: Additional validation (manual)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@main
+    with:
+      commands: |
+        pnpm generate:clients && pnpm build:services
+        pnpm --dir frontends/earndeal_web typecheck
+        pnpm --dir frontends/earndeal_web lint
+        pnpm test:services
+        pnpm --dir frontends/earndeal_web build
+        bash .groma/app-ops/src/test-services.sh

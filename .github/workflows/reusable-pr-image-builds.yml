@@ -1,0 +1,115 @@
+name: Reusable PR image builds
+
+on:
+  workflow_call:
+    inputs:
+      base_branch:
+        required: false
+        type: string
+        default: develop
+      release_script_path:
+        required: false
+        type: string
+        default: .github/release/release.py
+      matrix_json:
+        required: true
+        type: string
+      pr_number:
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  plan:
+    name: Build plan
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      pr: ${{ steps.plan.outputs.pr }}
+      head: ${{ steps.plan.outputs.head }}
+      base: ${{ steps.plan.outputs.base }}
+      draft: ${{ steps.plan.outputs.draft }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          ref: ${{ inputs.pr_number != '' && format('refs/pull/{0}/merge', inputs.pr_number) || github.ref }}
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: python3 ${{ inputs.release_script_path }} plan
+
+  publish:
+    if: needs.plan.outputs.build == 'true'
+    needs: [plan]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        component: ${{ fromJson(inputs.matrix_json) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          ref: ${{ inputs.pr_number != '' && format('refs/pull/{0}/merge', inputs.pr_number) || github.ref }}
+      - uses: docker/setup-buildx-action@v4
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.component.context }}
+          file: ${{ matrix.component.dockerfile }}
+          target: ${{ matrix.component.target }}
+          build-args: ${{ matrix.component.build_args }}
+          platforms: linux/${{ matrix.arch }}
+          tags: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
+          load: true
+          push: false
+      - name: Save built image without rebuilding
+        env:
+          IMAGE: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
+        run: docker save --output "$RUNNER_TEMP/image.tar" "$IMAGE"
+      - name: Record source tree and artifact provenance
+        env:
+          PR_NUMBER: ${{ needs.plan.outputs.pr }}
+          PR_HEAD: ${{ needs.plan.outputs.head }}
+          PR_BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          python3 ${{ inputs.release_script_path }} proof --image "${{ matrix.component.image }}" --arch "${{ matrix.arch }}"
+          mv proof.json "$RUNNER_TEMP/proof.json"
+      - name: Save image artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: image-${{ matrix.component.image }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/image.tar
+            ${{ runner.temp }}/proof.json
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+
+  gate:
+    name: Image build result
+    if: ${{ always() }}
+    needs: [plan, publish]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every selected image build
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ needs.plan.outputs.head }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          needs = json.loads(os.environ['RESULTS'])
+          ready = needs['plan']['result'] == 'success' and all(v['result'] == ('success' if needs['plan']['outputs']['build'] == 'true' else 'skipped') for k,v in needs.items() if k != 'plan')
+          draft = needs['plan'].get('outputs', {}).get('draft') == 'true'
+          head = os.environ['PR_HEAD']
+          if head:
+              subprocess.run(['gh','api',f'repos/{os.environ["GITHUB_REPOSITORY"]}/statuses/{head}','--method','POST','-f','context=PR build','-f',f'state={"pending" if draft else "success" if ready else "failure"}','-f','description=Native image build gate; release metadata reuses prior images'],check=True)
+          if not ready:
+              raise SystemExit('One or more required image builds failed')
+          PY
