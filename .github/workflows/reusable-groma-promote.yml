@@ -1,0 +1,139 @@
+name: Reusable Groma promote
+# Kept in Lamassau/DevOps. It builds the Groma toolkit from groma-repository at groma-ref
+# and calls `groma internal-ci`; keep it in step with that command's inputs.
+# Promotes what one environment runs to the next: the plan job reads the images
+# the source runs (its image lock, or its active release) and plans the target
+# with them; the deploy job waits for the target environment's required
+# reviewers, then deploys exactly those images, bound to that plan's revision.
+on:
+  workflow_call:
+    inputs:
+      from:
+        description: Environment whose images are promoted, such as dev
+        required: true
+        type: string
+      to:
+        description: Environment to deploy them to, such as staging; its GitHub environment's reviewers approve
+        required: true
+        type: string
+      from-target:
+        description: Exact user@host (Compose) or Kubernetes context of the source environment
+        required: true
+        type: string
+      to-target:
+        description: Exact user@host (Compose) or Kubernetes context of the target environment
+        required: true
+        type: string
+      groma-repository:
+        description: Repository the toolkit is checked out from at groma-ref
+        type: string
+        default: lnyousif/groma
+      groma-ref:
+        description: Reviewed 40-character Groma commit SHA; the toolkit is built from it
+        required: true
+        type: string
+      config-path:
+        type: string
+        default: groma.yaml
+    secrets:
+      GROMA_TOKEN:
+        description: Read-only token for the Groma repository (Contents read on lnyousif/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
+        required: false
+      SSH_PRIVATE_KEY:
+        description: Deploy key; when the source is a Compose host, it must reach the source host too
+        required: false
+      SSH_KNOWN_HOSTS:
+        required: false
+      KUBECONFIG:
+        description: Kubeconfig for a Kubernetes target; its context must match to-target
+        required: false
+permissions:
+  contents: read
+concurrency:
+  # The same group as deploy.yml, so a promotion and a deploy of one environment never overlap.
+  group: groma-${{ github.repository }}-${{ inputs.to-target }}-${{ inputs.to }}-${{ inputs.config-path }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+      revision: ${{ steps.plan.outputs.revision }}
+      changed: ${{ steps.plan.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ inputs.groma-ref }}
+          path: toolkit
+          token: ${{ secrets.GROMA_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: toolkit/go.mod
+          cache-dependency-path: toolkit/go.sum
+      - run: make build
+        working-directory: toolkit
+      - name: Read the source images and plan the target
+        id: plan
+        run: toolkit/bin/groma internal-ci promote > "$RUNNER_TEMP/groma-promote.json"
+        env:
+          APP_ROOT: ${{ github.workspace }}/app
+          GROMA_TOOLKIT_REF: ${{ inputs.groma-ref }}
+          GROMA_INPUT: ${{ toJSON(inputs) }}
+          GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
+  deploy:
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Required reviewers on this GitHub environment approve the plan shown in the plan job's summary.
+    environment: ${{ inputs.to }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ inputs.groma-ref }}
+          path: toolkit
+          token: ${{ secrets.GROMA_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: toolkit/go.mod
+          cache-dependency-path: toolkit/go.sum
+      - run: make build
+        working-directory: toolkit
+      - name: Recheck production approval policy
+        if: inputs.to == 'production' || inputs.to == 'prod'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOYMENT_ENVIRONMENT: ${{ inputs.to }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
+      - name: Deploy the approved images and verify public endpoints
+        run: toolkit/bin/groma internal-ci deploy
+        env:
+          APP_ROOT: ${{ github.workspace }}/app
+          GROMA_TOOLKIT_REF: ${{ inputs.groma-ref }}
+          GROMA_INPUT: ${{ toJSON(inputs) }}
+          GROMA_IMAGES: ${{ needs.plan.outputs.images }}
+          GROMA_PLAN_REVISION: ${{ needs.plan.outputs.revision }}
+          GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
