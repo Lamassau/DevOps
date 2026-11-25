@@ -1,0 +1,231 @@
+name: Reusable Groma build and deploy
+# Kept in Lamassau/DevOps. It builds the Groma toolkit from groma-repository at groma-ref
+# and calls `groma internal-ci`; keep it in step with that command's inputs.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: dev, staging or production; production must have required reviewers
+        required: true
+        type: string
+      expected-target:
+        description: Exact user@host (Compose) or Kubernetes context matching the effective GROMa config
+        required: true
+        type: string
+      groma-repository:
+        description: Repository the Groma toolkit is checked out from at groma-ref
+        type: string
+        default: lnyousif/groma
+      groma-ref:
+        description: Reviewed 40-character Groma commit SHA; must match the toolkit checkout
+        required: true
+        type: string
+      config-path:
+        type: string
+        default: groma.yaml
+      overlay:
+        description: Optional environments/NAME.yaml overlay
+        type: string
+        default: ''
+      build:
+        description: Build and push images. false deploys the committed deploy/locks/<env>.yaml (see groma promote)
+        type: boolean
+        default: false
+      services:
+        description: Optional JSON build definitions. Empty uses services.<name>.build from groma.yaml, else builds web from ./Dockerfile
+        type: string
+        default: ''
+    secrets:
+      GROMA_TOKEN:
+        description: Read-only token for the Groma repository (Contents read on lnyousif/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
+        required: false
+      SSH_PRIVATE_KEY:
+        required: false
+      SSH_KNOWN_HOSTS:
+        required: false
+      KUBECONFIG:
+        description: Kubeconfig for target kubernetes; its context must match expected-target
+        required: false
+      BUILD_SECRETS:
+        description: Optional JSON object mapping requested BuildKit secret IDs to values
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: groma-${{ github.repository }}-${{ inputs.expected-target }}-${{ inputs.environment }}-${{ inputs.config-path }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.contract.outputs.matrix }}
+      project: ${{ steps.contract.outputs.project }}
+      toolkit_ref: ${{ inputs.groma-ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ inputs.groma-ref }}
+          path: toolkit
+          token: ${{ secrets.GROMA_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: toolkit/go.mod
+          cache-dependency-path: toolkit/go.sum
+      - run: make build
+        working-directory: toolkit
+      - name: Validate build definitions and target
+        id: contract
+        run: toolkit/bin/groma internal-ci contract
+        env:
+          APP_ROOT: ${{ github.workspace }}/app
+          GROMA_TOOLKIT_REF: ${{ inputs.groma-ref }}
+          GROMA_INPUT: ${{ toJSON(inputs) }}
+      - name: Require production approval policy
+        if: inputs.environment == 'production' || inputs.environment == 'prod'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
+  build:
+    needs: validate
+    if: inputs.build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.validate.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare BuildKit secret files
+        id: build-secrets
+        shell: bash
+        env:
+          REQUESTED: ${{ toJSON(matrix.secrets) }}
+          BUNDLE: ${{ secrets.BUILD_SECRETS }}
+        run: |
+          set -euo pipefail
+          bundle="${BUNDLE:-}"
+          [ -n "$bundle" ] || bundle='{}'
+          dir="$RUNNER_TEMP/groma-build-secrets-${{ matrix.service }}"
+          install -d -m 700 "$dir"
+          export SECRET_DIR="$dir"
+          printf '%s' "$REQUESTED" | jq -e 'type == "array" and all(.[]; type == "string" and test("^[A-Za-z_][A-Za-z0-9_.-]{0,79}$"))' >/dev/null
+          printf 'files<<GROMA_EOF\n' >> "$GITHUB_OUTPUT"
+          while IFS= read -r id; do
+            printf '%s' "$bundle" | jq -ejr --arg id "$id" '.[$id] | select(type == "string" and length > 0)' > "$SECRET_DIR/$id"
+            chmod 600 "$SECRET_DIR/$id"
+            printf '%s=%s/%s\n' "$id" "$SECRET_DIR" "$id" >> "$GITHUB_OUTPUT"
+          done < <(printf '%s' "$REQUESTED" | jq -r '.[]')
+          printf 'GROMA_EOF\n' >> "$GITHUB_OUTPUT"
+      - name: Image coordinates
+        id: coordinates
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-${SERVICE}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        id: image
+        with:
+          context: app/${{ matrix.context }}
+          file: app/${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          build-args: ${{ matrix.buildArgsText }}
+          platforms: ${{ matrix.platformsText }}
+          secret-files: ${{ steps.build-secrets.outputs.files }}
+          push: true
+          tags: ${{ steps.coordinates.outputs.image }}:${{ github.sha }}
+      - name: Remove BuildKit secret files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/groma-build-secrets-${{ matrix.service }}"
+      - name: Record immutable image
+        env:
+          SERVICE: ${{ matrix.service }}
+          IMAGE: ${{ steps.coordinates.outputs.image }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          mkdir -p image-records
+          jq -n --arg service "$SERVICE" --arg image "$IMAGE@$DIGEST" '{service:$service,image:$image}' > "image-records/$SERVICE.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: groma-image-${{ inputs.environment }}-${{ needs.validate.outputs.project }}-${{ matrix.service }}
+          path: image-records/*.json
+          retention-days: 7
+  deploy:
+    needs: [validate, build]
+    # Runs after a successful build, or straight after validation when build is false.
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped' && !inputs.build) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ needs.validate.outputs.toolkit_ref }}
+          path: toolkit
+          token: ${{ secrets.GROMA_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: toolkit/go.mod
+          cache-dependency-path: toolkit/go.sum
+      - run: make build
+        working-directory: toolkit
+      - uses: actions/download-artifact@v4
+        if: inputs.build
+        with:
+          pattern: groma-image-${{ inputs.environment }}-${{ needs.validate.outputs.project }}-*
+          path: image-records
+          merge-multiple: true
+      - name: Recheck production approval policy
+        if: inputs.environment == 'production' || inputs.environment == 'prod'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
+      - name: Deploy pinned images and verify public endpoints
+        run: toolkit/bin/groma internal-ci deploy
+        env:
+          APP_ROOT: ${{ github.workspace }}/app
+          IMAGE_DIRECTORY: ${{ github.workspace }}/image-records
+          GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
+          GROMA_TOOLKIT_REF: ${{ needs.validate.outputs.toolkit_ref }}
+          GROMA_INPUT: ${{ toJSON(inputs) }}

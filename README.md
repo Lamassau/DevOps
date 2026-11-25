@@ -10,6 +10,7 @@ Central reusable GitHub Actions for Lamassau repositories.
   - PR image builds
   - merged PR publication (no rebuild)
   - release PR preparation (manual or on `main`)
+  - Groma apps: build and deploy, the plan on pull requests, promotion between environments, and pull request versioning (see [Groma workflows](#groma-workflows))
 - Shared setup composite action:
   - Node + pnpm setup with optional install
 
@@ -20,6 +21,10 @@ Central reusable GitHub Actions for Lamassau repositories.
 - `.github/workflows/reusable-pr-image-builds.yml`
 - `.github/workflows/reusable-release-publish.yml`
 - `.github/workflows/reusable-release-prepare.yml`
+- `.github/workflows/reusable-groma-deploy.yml`
+- `.github/workflows/reusable-groma-plan.yml`
+- `.github/workflows/reusable-groma-promote.yml`
+- `.github/workflows/reusable-groma-pr-version.yml`
 - `.github/actions/setup-node-pnpm/action.yml`
 
 ## Consumer usage
@@ -77,6 +82,45 @@ jobs:
   - `VERSION`
   - `CHANGELOG.md`
 - Caller PR/build policies still belong in the caller repo branch protections.
+
+## Groma workflows
+
+Apps built with [Groma](https://github.com/lnyousif/groma) call these. Each one checks out Groma at a reviewed commit (`groma-ref`), builds it, and runs `groma internal-ci`, which checks that the app's resolved target matches the expected one before doing anything.
+
+| Workflow | Does | Called by |
+|---|---|---|
+| `reusable-groma-deploy.yml` | Deploys an environment. With `build: true`, it first builds and pushes each service's image to `ghcr.io/OWNER/REPO-SERVICE` and deploys those digests. | The app's `deploy-dev.yml`, on pushes to `develop` |
+| `reusable-groma-plan.yml` | Posts on a pull request what merging would change, as one comment updated on each push. With `build: true`, it also lists the services the merge rebuilds. Changes nothing. | The app's `deploy-dev.yml`, on pull requests |
+| `reusable-groma-promote.yml` | Promotes the images one environment runs to another. A plan job writes the plan to the run summary; a deploy job waits for the target GitHub environment's reviewers, then deploys exactly those images, bound to the plan. | The app's `promote.yml`, by hand |
+| `reusable-groma-pr-version.yml` | Sets `VERSION` and `CHANGELOG.md` from the pull request title. | The app's `pr-version.yml` |
+
+`groma new` writes the callers when the workspace's `apps.yaml` names these workflows:
+
+```yaml
+ci:
+  deployWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@main
+  planWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@main
+  promoteWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@main
+  versionWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-pr-version.yml@main
+```
+
+`groma repos apply` keeps the `pr-version.yml` callers in step. Examples are in `examples/caller-workflows/groma-*.yml`.
+
+**Inputs** (all take `groma-ref`, a full 40-character Groma commit, and `groma-repository`, default `lnyousif/groma`):
+- deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`;
+- promote: `from`, `to`, `from-target`, `to-target`, `config-path`;
+- pr-version: `base-branch`.
+
+**Secrets:** `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` (Compose hosts) or `KUBECONFIG`; `GROMA_TOKEN` (below); `BOT_TOKEN` for pr-version; optional `BUILD_SECRETS` for deploy.
+
+### One-time setup
+
+1. **Let Lamassau repositories call these workflows.** This repo is private: Settings → Actions → General → Access → "Accessible from repositories in the 'Lamassau' organization". Repositories outside the organization can't call them.
+2. **`GROMA_TOKEN`:** Groma's repository is private, and a caller's own `GITHUB_TOKEN` can't read it. Create a fine-grained token with only **Contents: Read** on `lnyousif/groma`, and save it as the organization secret `GROMA_TOKEN`. The callers pass it on, and it is used only to check out the toolkit.
+3. **`groma-ref`** (the GitHub variable `GROMA_REF` in the callers) must be a Groma commit whose `internal-ci` matches these workflows. Promotion and the rebuild list need a Groma that has them.
+4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging` and `production` with required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
+
+**Changing them:** `groma internal-ci` is the interface between these files and Groma. When Groma changes that command's inputs, change these workflows in the same release.
 
 ## Publish this repo
 

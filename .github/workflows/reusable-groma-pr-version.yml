@@ -1,0 +1,144 @@
+name: Reusable PR version
+# Gives every pull request its own version and changelog entry, from the
+# pull request title, so the change merges once together with its code.
+# Apps call this from a small .github/workflows/pr-version.yml that `groma new`
+# and `groma repos apply` write (see Groma's docs/guides/pr-versioning.md).
+# Kept in Lamassau/DevOps. It builds the Groma toolkit from groma-repository at groma-ref
+# and calls `groma internal-ci`; keep it in step with that command's inputs.
+on:
+  workflow_call:
+    inputs:
+      groma-ref:
+        description: Reviewed 40-character Groma commit SHA; the toolkit is built from it
+        required: true
+        type: string
+      base-branch:
+        description: Branch pull requests merge into
+        type: string
+        default: develop
+      groma-repository:
+        description: Repository the Groma toolkit is checked out from at groma-ref
+        type: string
+        default: lnyousif/groma
+    secrets:
+      BOT_TOKEN:
+        description: Token that can push to this repository's branches (contents write). A token from GITHUB_TOKEN would not start CI on the version commit.
+        required: false
+      GROMA_TOKEN:
+        description: Read-only token for the Groma repository (Contents read on lnyousif/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
+        required: false
+permissions:
+  contents: read
+jobs:
+  version:
+    name: PR version
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    concurrency:
+      group: pr-version-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ inputs.groma-ref }}
+          path: toolkit
+          token: ${{ secrets.GROMA_TOKEN || secrets.BOT_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: toolkit/go.mod
+          cache-dependency-path: toolkit/go.sum
+      - run: make build
+        working-directory: toolkit
+      - name: Check the title, set the version and push
+        working-directory: app
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_BRANCH: ${{ inputs.base-branch }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          HAVE_TOKEN: ${{ secrets.BOT_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          groma="$GITHUB_WORKSPACE/toolkit/bin/groma"
+          if [ "$SAME_REPO" != true ]; then
+            # A pull request from a fork cannot be pushed to; only the title is checked.
+            "$groma" version bump --check --title "$PR_TITLE"
+            exit 0
+          fi
+          if [ "$HAVE_TOKEN" != true ]; then
+            echo "::error::Add a BOT_TOKEN repository secret: without it the version commit would not start CI."
+            exit 1
+          fi
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          "$groma" version sync --push \
+            --base-branch "$BASE_BRANCH" --pr "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --title "$PR_TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
+  refresh:
+    name: Refresh open pull requests
+    # When one pull request merges, the others are behind on VERSION and
+    # CHANGELOG.md. Bring each one up to date so it never needs a manual merge.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: pr-refresh-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ inputs.groma-ref }}
+          path: toolkit
+          token: ${{ secrets.GROMA_TOKEN || secrets.BOT_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: toolkit/go.mod
+          cache-dependency-path: toolkit/go.sum
+      - run: make build
+        working-directory: toolkit
+      - name: Bring open pull requests up to date
+        working-directory: app
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN }}
+          BASE_BRANCH: ${{ inputs.base-branch }}
+        run: |
+          set -uo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::No BOT_TOKEN secret, so open pull requests were not refreshed."
+            exit 0
+          fi
+          groma="$GITHUB_WORKSPACE/toolkit/bin/groma"
+          while read -r row; do
+            field() { printf '%s' "$row" | base64 -d | jq -r "$1"; }
+            number=$(field .number); branch=$(field .headRefName)
+            title=$(field .title); field .body > "$RUNNER_TEMP/pr-body.md"
+            git fetch --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch" &&
+              git checkout -q -B "$branch" "origin/$branch" &&
+              "$groma" version sync --push --base-branch "$BASE_BRANCH" --pr "$number" \
+                --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md" ||
+              echo "::warning::Pull request #$number was not refreshed; update it by hand."
+          done < <(gh pr list --base "$BASE_BRANCH" --state open --limit 100 \
+            --json number,title,body,headRefName,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | @base64')
