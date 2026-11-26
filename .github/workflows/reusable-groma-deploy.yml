@@ -128,6 +128,12 @@ jobs:
         if: (inputs.environment == 'production' || inputs.environment == 'prod') && inputs.build
         run: |
           echo "::error::Production deploys pinned reviewed images; build in dev"; exit 1
+      - name: Validate typed environment configuration
+        working-directory: app
+        env:
+          GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
+          DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment }}
+        run: ../toolkit/bin/groma config validate --env "$DEPLOYMENT_ENVIRONMENT"
       - name: Validate build definitions and target
         id: contract
         run: toolkit/bin/groma internal-ci contract

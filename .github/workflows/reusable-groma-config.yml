@@ -1,0 +1,43 @@
+name: Validate Groma configuration contracts
+on:
+  workflow_call:
+    inputs:
+      groma-ref:
+        required: true
+        type: string
+      pr-number:
+        required: false
+        type: string
+        default: ''
+    secrets:
+      GROMA_TOKEN:
+        required: true
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.pr-number != '' && format('refs/pull/{0}/merge', inputs.pr-number) || github.ref }}
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Lamassau/groma
+          ref: ${{ inputs.groma-ref }}
+          token: ${{ secrets.GROMA_TOKEN }}
+          path: toolkit
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: toolkit/go.mod
+          cache-dependency-path: toolkit/go.sum
+      - name: Build pinned configuration compiler
+        working-directory: toolkit
+        run: make build
+      - name: Validate every active environment (no vault access)
+        working-directory: app
+        run: ../toolkit/bin/groma config check --all

@@ -153,3 +153,11 @@ git branch -M main
 git remote add origin git@github.com:Lamassau/DevOps.git
 git push -u origin main
 ```
+
+### Build-time configuration contract
+
+`reusable-groma-config.yml` checks out the app and the pinned private Groma toolchain,
+then runs `groma config check --all` before the PR image build. Pass a read-only
+`GROMA_TOKEN` repository secret scoped to Lamassau/groma. No environment vault,
+SSH key, or deployment token is needed for this check. The deployment workflow
+also validates the selected environment using the pinned private workspace.
