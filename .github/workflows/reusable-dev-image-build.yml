@@ -1,0 +1,87 @@
+name: Build exact dev source images
+on:
+  workflow_call:
+    inputs:
+      source_revision:
+        required: true
+        type: string
+      registry_prefix:
+        required: true
+        type: string
+      matrix_json:
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJSON(inputs.matrix_json) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_revision }}
+          persist-credentials: false
+      - name: Validate immutable source and registry inputs
+        env:
+          REVISION: ${{ inputs.source_revision }}
+          PREFIX: ${{ inputs.registry_prefix }}
+          IMAGE: ${{ matrix.component.image }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ && $(git rev-parse HEAD) == "$REVISION" ]]
+          [[ "$PREFIX" =~ ^ghcr\.io/[a-z0-9_-]+/[a-z0-9_-]+-dev$ && "$IMAGE" =~ ^[a-z0-9_-]+$ ]]
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/setup-buildx-action@v4
+        if: matrix.component.prepare != 'encore'
+      - uses: pnpm/action-setup@v6
+        if: matrix.component.prepare == 'encore'
+        with:
+          package_json_file: Backends/api/package.json
+      - uses: actions/setup-node@v7
+        if: matrix.component.prepare == 'encore'
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: Backends/api/pnpm-lock.yaml
+      - name: Compile pinned Encore API base (Twtri only)
+        if: matrix.component.prepare == 'encore'
+        run: |
+          curl -fsSL https://encore.dev/install.sh | bash -s -- "$(cat Backends/api/.encore-version)"
+          for attempt in $(seq 1 10); do
+            "$HOME/.encore/bin/encore" daemon && break
+            sleep 1
+          done
+          ./.groma/app-ops/src/check-migration-mirror.sh
+          (cd Backends/api && pnpm install --frozen-lockfile && "$HOME/.encore/bin/encore" build docker --arch amd64 --base node:24-bookworm-slim --config ../../deploy/shared/infra-config.json twtri-api-base:amd64)
+      - name: Build and publish reviewed source
+        id: publish
+        uses: docker/build-push-action@v7
+        with:
+          builder: ${{ matrix.component.prepare == 'encore' && 'default' || '' }}
+          context: ${{ matrix.component.context }}
+          file: ${{ matrix.component.dockerfile }}
+          target: ${{ matrix.component.target }}
+          build-args: ${{ matrix.component.build_args }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ inputs.registry_prefix }}/${{ matrix.component.image }}:dev-${{ inputs.source_revision }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ inputs.source_revision }}
+          cache-from: ${{ matrix.component.prepare != 'encore' && format('type=gha,scope=dev-{0}', matrix.component.image) || '' }}
+          cache-to: ${{ matrix.component.prepare != 'encore' && format('type=gha,mode=max,scope=dev-{0}', matrix.component.image) || '' }}
+      - name: Record immutable digest
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          IMAGE: ${{ matrix.component.image }}
+        run: printf '%s %s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
