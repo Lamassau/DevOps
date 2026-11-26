@@ -156,8 +156,9 @@ git push -u origin main
 
 ### Build-time configuration contract
 
-`reusable-groma-config.yml` checks out the app and the pinned private Groma toolchain,
-then runs `groma config check --all` before the PR image build. Pass a read-only
-`GROMA_TOKEN` repository secret scoped to Lamassau/groma. No environment vault,
-SSH key, or deployment token is needed for this check. The deployment workflow
+`reusable-groma-config.yml` uses a reviewed, checksummed snapshot of the pinned Groma
+loader inside each private app and runs the same environment validation before
+the PR image build. No cross-repository credentials, environment vault,
+SSH key, or deployment token is needed for this check. Refresh the snapshot
+when bumping `toolchain.json`. The deployment workflow
 also validates the selected environment using the pinned private workspace.

@@ -9,9 +9,6 @@ on:
         required: false
         type: string
         default: ''
-    secrets:
-      GROMA_TOKEN:
-        required: true
 permissions:
   contents: read
 jobs:
@@ -24,20 +21,58 @@ jobs:
           ref: ${{ inputs.pr-number != '' && format('refs/pull/{0}/merge', inputs.pr-number) || github.ref }}
           path: app
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: Lamassau/groma
-          ref: ${{ inputs.groma-ref }}
-          token: ${{ secrets.GROMA_TOKEN }}
-          path: toolkit
-          persist-credentials: false
+      - name: Verify pinned validator snapshot and extract it
+        env:
+          GROMA_REF: ${{ inputs.groma-ref }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, tarfile
+          app = pathlib.Path('app')
+          toolkit = app / 'deploy/toolkit/groma'
+          pin = json.loads((app/'toolchain.json').read_text())['groma']
+          source = json.loads((toolkit/'SOURCE.json').read_text())
+          assert pin['repository'] == source['repository'] == 'https://github.com/Lamassau/groma'
+          assert pin['revision'] == source['revision'] == os.environ['GROMA_REF']
+          assert source['archive'] == 'source.tar.gz'
+          archive = toolkit/'source.tar.gz'
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == source['sha256']
+          assert hashlib.sha256((toolkit/'go.mod').read_bytes()).hexdigest() == source['goModSHA256']
+          destination = pathlib.Path(os.environ['RUNNER_TEMP'])/'groma-validator'
+          destination.mkdir()
+          with tarfile.open(archive) as f:
+              f.extractall(destination, filter='data')
+          assert (destination/'go.mod').read_bytes() == (toolkit/'go.mod').read_bytes()
+          PY
       - uses: actions/setup-go@v5
         with:
-          go-version-file: toolkit/go.mod
-          cache-dependency-path: toolkit/go.sum
-      - name: Build pinned configuration compiler
-        working-directory: toolkit
-        run: make build
+          go-version-file: app/deploy/toolkit/groma/go.mod
+          cache: false
       - name: Validate every active environment (no vault access)
-        working-directory: app
-        run: ../toolkit/bin/groma config check --all
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$GITHUB_WORKSPACE/app"
+          cd "$RUNNER_TEMP/groma-validator"
+          mkdir -p cmd/config-check
+          cat > cmd/config-check/main.go <<'GO'
+          package main
+          import (
+              "fmt"
+              "os"
+              "path/filepath"
+              "github.com/Lamassau/groma/internal/deployment"
+              "github.com/Lamassau/groma/internal/layout"
+          )
+          func main() {
+              file := os.Args[1]
+              envs := layout.Environments(filepath.Dir(file))
+              if len(envs)==0 { fmt.Fprintln(os.Stderr,"no active environment overlays"); os.Exit(1) }
+              for _, env := range envs {
+                  if _, err := deployment.Load(file, env, deployment.LoadOptions{AllowProductionTags:true}); err != nil {
+                      fmt.Fprintf(os.Stderr,"%s: %v\n",env,err); os.Exit(1)
+                  }
+                  fmt.Printf("%s: valid\n",env)
+              }
+          }
+          GO
+          go run -mod=readonly ./cmd/config-check "$app/groma.yaml"
