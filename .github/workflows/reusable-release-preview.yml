@@ -24,6 +24,12 @@ on:
         type: string
         default: ""
 
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  statuses: write
+
 jobs:
   preview:
     runs-on: ubuntu-24.04
@@ -46,10 +52,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number != '' && inputs.pr_number || github.event.pull_request.number }}
-        run: |
-          SCRIPT=${{ inputs.release_script_path }}
-          if [ "${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}" = "true" ]; then
-            SCRIPT=/tmp/release-preview.py
-            git show FETCH_HEAD:${{ inputs.release_script_path }} > "$SCRIPT"
-          fi
-          python3 "$SCRIPT" preview --pr "$PR_NUMBER"
+        run: python3 "${{ inputs.release_script_path }}" preview --pr "$PR_NUMBER"

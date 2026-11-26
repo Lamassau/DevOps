@@ -20,6 +20,12 @@ on:
         type: string
         default: CHANGELOG.md
 
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  statuses: write
+
 jobs:
   prepare:
     runs-on: ubuntu-24.04

@@ -26,6 +26,12 @@ on:
       ghcr_token:
         required: false
 
+permissions:
+  contents: write
+  pull-requests: write
+  packages: write
+  actions: write
+
 jobs:
   publish:
     runs-on: ubuntu-24.04

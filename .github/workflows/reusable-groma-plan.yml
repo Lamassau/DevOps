@@ -18,7 +18,7 @@ on:
       groma-repository:
         description: Repository the toolkit is checked out from at groma-ref
         type: string
-        default: lnyousif/groma
+        default: Lamassau/groma
       groma-ref:
         description: Reviewed 40-character Groma commit SHA; the toolkit is built from it
         required: true
@@ -40,7 +40,7 @@ on:
         default: ''
     secrets:
       GROMA_TOKEN:
-        description: Read-only token for the Groma repository (Contents read on lnyousif/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
+        description: Read-only token for the Groma repository (Contents read on Lamassau/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
         required: false
       SSH_PRIVATE_KEY:
         required: false

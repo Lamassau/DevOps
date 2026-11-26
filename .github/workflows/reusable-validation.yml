@@ -3,10 +3,6 @@ name: Reusable additional validation
 on:
   workflow_call:
     inputs:
-      setup_action_ref:
-        required: false
-        type: string
-        default: Lamassau/DevOps/.github/actions/setup-node-pnpm@main
       commands:
         required: true
         type: string
@@ -17,7 +13,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: ${{ inputs.setup_action_ref }}
+      - uses: Lamassau/DevOps/.github/actions/setup-node-pnpm@main
       - name: Run validation commands
         shell: bash
         run: |

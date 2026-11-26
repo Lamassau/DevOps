@@ -1,0 +1,43 @@
+name: Reusable mariadb data adapter preservation
+
+on:
+  workflow_call:
+    inputs:
+      client_link_dir:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+jobs:
+  preservation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: disposable-fixture-only
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      GROMA_TEST_MYSQL_PORT: '3306'
+      GROMA_TEST_MYSQL_PASSWORD: disposable-fixture-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated test clients
+        run: npm install --prefix "$RUNNER_TEMP/data-clients" mysql2@3 bcryptjs@3 --no-audit --no-fund
+      - name: Expose application client path
+        if: inputs.client_link_dir != ''
+        env:
+          CLIENT_DIR: ${{ inputs.client_link_dir }}
+        run: |
+          mkdir -p "$CLIENT_DIR/node_modules"
+          ln -s "$RUNNER_TEMP/data-clients/node_modules/mysql2" "$CLIENT_DIR/node_modules/mysql2"
+      - name: Check transaction and account preservation
+        run: NODE_PATH="$RUNNER_TEMP/data-clients/node_modules" node --test .groma/app-ops/tests/account-job.integration.cjs

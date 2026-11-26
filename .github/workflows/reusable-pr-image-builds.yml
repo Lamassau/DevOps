@@ -19,6 +19,20 @@ on:
         type: string
         default: ""
 
+      release_policy_tests:
+        required: false
+        type: boolean
+        default: false
+      record_build_proof:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
 jobs:
   plan:
     name: Build plan
@@ -30,28 +44,57 @@ jobs:
       base: ${{ steps.plan.outputs.base }}
       draft: ${{ steps.plan.outputs.draft }}
     steps:
+      - name: Use local worktree
+        if: env.ACT == 'true'
+        uses: actions/checkout@v7
       - uses: actions/checkout@v7
+        if: env.ACT != 'true'
         with:
           fetch-depth: 1
           ref: ${{ inputs.pr_number != '' && format('refs/pull/{0}/merge', inputs.pr_number) || github.ref }}
+      - name: Test release policy and artifact validation
+        if: inputs.release_policy_tests
+        run: python3 -m unittest discover -s .github/release -p 'test_*.py'
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
-        run: python3 ${{ inputs.release_script_path }} plan
-
+        run: python3 "${{ inputs.release_script_path }}" plan
+      - name: Record the PR identity for manual build discovery
+        if: inputs.record_build_proof && steps.plan.outputs.build == 'true' && env.ACT != 'true'
+        env:
+          PR_NUMBER: ${{ steps.plan.outputs.pr }}
+          PR_HEAD: ${{ steps.plan.outputs.head }}
+        run: |
+          python3 -c 'import json, os; open("build-proof.json", "w").write(json.dumps({"pr": os.environ["PR_NUMBER"], "head": os.environ["PR_HEAD"]}))'
+      - uses: actions/upload-artifact@v6
+        if: inputs.record_build_proof && steps.plan.outputs.build == 'true' && env.ACT != 'true'
+        with:
+          name: build-proof-${{ steps.plan.outputs.pr }}-${{ steps.plan.outputs.head }}
+          path: build-proof.json
+          retention-days: 14
   publish:
+    name: Build ${{ matrix.component.image }} (${{ matrix.arch }})
     if: needs.plan.outputs.build == 'true'
-    needs: [plan]
+    needs:
+      - plan
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
-        component: ${{ fromJson(inputs.matrix_json) }}
+        arch:
+          - amd64
+          - arm64
+        component: ${{ fromJSON(inputs.matrix_json) }}
     steps:
+      - name: Use local worktree
+        if: env.ACT == 'true'
+        uses: actions/checkout@v7
       - uses: actions/checkout@v7
+        if: env.ACT != 'true'
         with:
           fetch-depth: 1
           ref: ${{ inputs.pr_number != '' && format('refs/pull/{0}/merge', inputs.pr_number) || github.ref }}
@@ -65,9 +108,19 @@ jobs:
           build-args: ${{ matrix.component.build_args }}
           platforms: linux/${{ matrix.arch }}
           tags: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=0.0.0-pr.${{ needs.plan.outputs.pr }}
+            org.opencontainers.image.created=${{ github.event.repository.updated_at }}
+            org.opencontainers.image.title=${{ matrix.component.image }}
+            org.opencontainers.image.url=https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          cache-from: ${{ env.ACT != 'true' && format('type=gha,scope={0}-{1}', matrix.component.image, matrix.arch) || '' }}
+          cache-to: ${{ env.ACT != 'true' && format('type=gha,mode=max,scope={0}-{1}', matrix.component.image, matrix.arch) || '' }}
           load: true
           push: false
       - name: Save built image without rebuilding
+        if: env.ACT != 'true'
         env:
           IMAGE: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
         run: docker save --output "$RUNNER_TEMP/image.tar" "$IMAGE"
@@ -76,40 +129,44 @@ jobs:
           PR_NUMBER: ${{ needs.plan.outputs.pr }}
           PR_HEAD: ${{ needs.plan.outputs.head }}
           PR_BASE: ${{ needs.plan.outputs.base }}
-        run: |
-          python3 ${{ inputs.release_script_path }} proof --image "${{ matrix.component.image }}" --arch "${{ matrix.arch }}"
+        run: |-
+          python3 "${{ inputs.release_script_path }}" proof --image "${{ matrix.component.image }}" --arch "${{ matrix.arch }}"
           mv proof.json "$RUNNER_TEMP/proof.json"
-      - name: Save image artifact
+      - name: Save image for publishing after merge
+        if: env.ACT != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: image-${{ matrix.component.image }}-${{ matrix.arch }}
-          path: |
+          path: |-
             ${{ runner.temp }}/image.tar
             ${{ runner.temp }}/proof.json
           retention-days: 30
           compression-level: 0
           if-no-files-found: error
-
   gate:
     name: Image build result
     if: ${{ always() }}
-    needs: [plan, publish]
+    needs:
+      - plan
+      - publish
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      statuses: write
     steps:
       - name: Require every selected image build
         env:
           RESULTS: ${{ toJSON(needs) }}
           GH_TOKEN: ${{ github.token }}
           PR_HEAD: ${{ needs.plan.outputs.head }}
-        run: |
+        run: |-
           python3 - <<'PY'
           import json, os, subprocess
           needs = json.loads(os.environ['RESULTS'])
           ready = needs['plan']['result'] == 'success' and all(v['result'] == ('success' if needs['plan']['outputs']['build'] == 'true' else 'skipped') for k,v in needs.items() if k != 'plan')
           draft = needs['plan'].get('outputs', {}).get('draft') == 'true'
           head = os.environ['PR_HEAD']
-          if head:
+          if head and os.environ.get('ACT') != 'true':
               subprocess.run(['gh','api',f'repos/{os.environ["GITHUB_REPOSITORY"]}/statuses/{head}','--method','POST','-f','context=PR build','-f',f'state={"pending" if draft else "success" if ready else "failure"}','-f','description=Native image build gate; release metadata reuses prior images'],check=True)
-          if not ready:
-              raise SystemExit('One or more required image builds failed')
+          if not ready: raise SystemExit('One or more required image builds failed')
           PY
