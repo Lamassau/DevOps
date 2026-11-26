@@ -162,3 +162,12 @@ the PR image build. No cross-repository credentials, environment vault,
 SSH key, or deployment token is needed for this check. Refresh the snapshot
 when bumping `toolchain.json`. The deployment workflow
 also validates the selected environment using the pinned private workspace.
+
+Numbered dev/stage environments select the same environment-family vault by
+default but use distinct `apps/<app>/<environment>/...` entries. When the
+reviewed private workspace names a `keepassxc:` SSH key, the deploy step loads
+it into an isolated agent (with an optional vault-backed passphrase);
+`SSH_KNOWN_HOSTS` remains required. `SSH_PRIVATE_KEY` is an alternative for
+hosts without a vault key reference. Enki is optional; `ENKI_URL` and
+`ENKI_OVERRIDES` are optional environment variables and its scoped credentials
+can be read from the environment vault.

@@ -292,7 +292,7 @@ jobs:
         shell: bash
         env:
           VAULT_REPOSITORY: ${{ vars.GROMA_VAULT_REPOSITORY }}
-          VAULT_FILE: ${{ vars.GROMA_VAULT_FILE || format('ideas-{0}.kdbx', inputs.environment) }}
+          VAULT_FILE: ${{ vars.GROMA_VAULT_FILE || (startsWith(inputs.environment, 'dev') && 'ideas-dev.kdbx' || startsWith(inputs.environment, 'stage') && 'ideas-stage.kdbx' || format('ideas-{0}.kdbx', inputs.environment)) }}
           VAULT_B64: ${{ secrets.GROMA_VAULT_B64 }}
           KEY_B64: ${{ secrets.GROMA_VAULT_KEY_FILE_B64 }}
           PASSWORD_FILE_B64: ${{ secrets.GROMA_VAULT_PASSWORD_FILE_B64 }}
@@ -344,13 +344,20 @@ jobs:
           test -x "$dir/bws"
           echo "$dir" >> "$GITHUB_PATH"
       - name: Deploy pinned images and verify public endpoints
-        run: toolkit/bin/groma internal-ci deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          toolkit/bin/groma internal-ci deploy
         env:
           APP_ROOT: ${{ github.workspace }}/app
           IMAGE_DIRECTORY: ${{ github.workspace }}/image-records
           GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
           GROMA_VAULT_PASSWORD: ${{ secrets.GROMA_VAULT_PASSWORD }}
           BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+          ENKI_URL: ${{ vars.ENKI_URL }}
+          ENKI_OVERRIDES: ${{ vars.ENKI_OVERRIDES }}
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
