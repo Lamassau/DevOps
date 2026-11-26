@@ -92,6 +92,18 @@ jobs:
   - `CHANGELOG.md`
 - Caller PR/build policies still belong in the caller repo branch protections.
 
+## Provider-aware remote deployment
+
+The deploy workflow optionally checks out a private workspace (inputs `workspace-repository` and `workspace-ref`), pins the validated workspace revision and passes it to Groma. Its deployment job is bound to the caller's GitHub Environment. Store all credentials in the private caller repository or environment, never this public repository.
+
+- Repository secrets (read-only checkout): `GROMA_TOKEN`, `IDEAS_SYNC_TOKEN`.
+- Environment secrets: `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` (or `KUBECONFIG` for legacy Kubernetes targets).
+- KeePassXC: set environment variables `GROMA_VAULT_REPOSITORY`, `GROMA_VAULT_REF`, `GROMA_VAULT_FILE` and environment secret `GROMA_VAULT_TOKEN`; alternatively provide the encrypted database via `GROMA_VAULT_B64` if it fits GitHub's secret size limit. Supply `GROMA_VAULT_PASSWORD`, or base64-encoded password file `GROMA_VAULT_PASSWORD_FILE_B64`, and optionally a key file `GROMA_VAULT_KEY_FILE_B64`. A key-only database can omit the password. Keep key files separate from the encrypted database.
+- Bitwarden: set environment secret `BWS_ACCESS_TOKEN`, and environment variables `BWS_VERSION` and `BWS_SHA256` for the reviewed official Linux CLI release ZIP (see [Bitwarden CLI](https://bitwarden.com/help/secrets-manager-cli/)). The downloaded binary is digest-verified before use.
+- The provider-aware CI contract resolves and provisions only after verifying the reviewed Compose target and storage plan. The vault files are private temporary files, not artifacts. Production requires the environment approval policy and pinned images; ordinary builds and PR workflows do not receive remote vault credentials.
+
+When deploying from a local machine, the same Groma provider settings accept a locally accessible vault plus a hidden prompt, an environment password, a protected password file or a key file; CI does not need access.
+
 ## Groma workflows
 
 Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one checks out Groma at a reviewed commit (`groma-ref`), builds it, and runs `groma internal-ci`, which checks that the app's resolved target matches the expected one before doing anything.
