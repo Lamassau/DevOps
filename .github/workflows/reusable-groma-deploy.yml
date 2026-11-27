@@ -441,6 +441,15 @@ jobs:
           path: toolkit
           token: ${{ secrets.GROMA_TOKEN || github.token }}
           persist-credentials: false
+      - name: Check out private workspace metadata
+        if: inputs.workspace-repository != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.workspace-repository }}
+          ref: ${{ inputs.workspace-ref }}
+          path: workspace
+          token: ${{ secrets.IDEAS_SYNC_TOKEN }}
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: toolkit/go.mod
@@ -454,6 +463,54 @@ jobs:
           DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
+      - name: Retrieve encrypted environment vault
+        if: vars.GROMA_VAULT_REPOSITORY != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.GROMA_VAULT_REPOSITORY }}
+          ref: ${{ vars.GROMA_VAULT_REF || 'main' }}
+          path: encrypted-vault
+          token: ${{ secrets.GROMA_VAULT_TOKEN }}
+          persist-credentials: false
+      - name: Prepare private KeePassXC file inputs
+        shell: bash
+        env:
+          VAULT_REPOSITORY: ${{ vars.GROMA_VAULT_REPOSITORY }}
+          VAULT_FILE: ${{ vars.GROMA_VAULT_FILE || (startsWith(inputs.environment, 'dev') && 'ideas-dev.kdbx' || startsWith(inputs.environment, 'stage') && 'ideas-stage.kdbx' || format('ideas-{0}.kdbx', inputs.environment)) }}
+          VAULT_B64: ${{ secrets.GROMA_VAULT_B64 }}
+          KEY_B64: ${{ secrets.GROMA_VAULT_KEY_FILE_B64 }}
+          PASSWORD_FILE_B64: ${{ secrets.GROMA_VAULT_PASSWORD_FILE_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/groma-vault-inputs"
+          install -d -m 700 "$dir"
+          if [[ -n "$VAULT_REPOSITORY" && -n "$VAULT_B64" ]]; then
+            echo "::error::Choose exactly one encrypted vault source"; exit 1
+          fi
+          if [[ -n "$VAULT_REPOSITORY" ]]; then
+            root="$(realpath "$GITHUB_WORKSPACE/encrypted-vault")"
+            path="$(realpath -e "$root/$VAULT_FILE")"
+            [[ "$path" == "$root/"* && "$path" == *.kdbx && -f "$path" ]]
+            install -m 600 "$path" "$dir/vault.kdbx"
+          elif [[ -n "$VAULT_B64" ]]; then
+            printf '%s' "$VAULT_B64" | base64 --decode > "$dir/vault.kdbx"
+          fi
+          if [[ -s "$dir/vault.kdbx" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq keepassxc
+            echo "GROMA_VAULT_PATH=$dir/vault.kdbx" >> "$GITHUB_ENV"
+          fi
+          if [[ -n "$KEY_B64" ]]; then
+            printf '%s' "$KEY_B64" | base64 --decode > "$dir/vault.keyx"
+            test -s "$dir/vault.keyx"
+            echo "GROMA_VAULT_KEY_FILE=$dir/vault.keyx" >> "$GITHUB_ENV"
+          fi
+          if [[ -n "$PASSWORD_FILE_B64" ]]; then
+            printf '%s' "$PASSWORD_FILE_B64" | base64 --decode > "$dir/password"
+            test -s "$dir/password"
+            echo "GROMA_VAULT_PASSWORD_FILE=$dir/password" >> "$GITHUB_ENV"
+          fi
       - name: Roll back and verify public endpoints
         shell: bash
         run: |
@@ -463,8 +520,13 @@ jobs:
           toolkit/bin/groma internal-ci rollback
         env:
           APP_ROOT: ${{ github.workspace }}/app
+          GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
+          GROMA_VAULT_PASSWORD: ${{ secrets.GROMA_VAULT_PASSWORD }}
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
           GROMA_TOOLKIT_REF: ${{ inputs.groma-ref }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
+      - name: Remove temporary vault inputs
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/groma-vault-inputs" "$GITHUB_WORKSPACE/encrypted-vault"
