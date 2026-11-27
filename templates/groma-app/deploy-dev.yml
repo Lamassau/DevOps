@@ -46,6 +46,7 @@ jobs:
       build: true
       require-branch: develop
       image-tags: dev
+      allow-risky: true # dev deploys a removed service or a storage change without asking
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}

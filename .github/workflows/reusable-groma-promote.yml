@@ -73,6 +73,7 @@ jobs:
       images: ${{ steps.plan.outputs.images }}
       revision: ${{ steps.plan.outputs.revision }}
       changed: ${{ steps.plan.outputs.changed }}
+      risky: ${{ steps.plan.outputs.risky }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -143,9 +144,31 @@ jobs:
               echo "::error::$image was built from $revision, which is not on $BRANCH; merge it first"; exit 1
             fi
           done < <(printf '%s' "$IMAGES" | jq -r '.[]')
-  deploy:
+  approve:
+    # A plan that removes a service or changes storage waits for a reviewer.
+    # Production needs no extra step: every production deploy already waits for
+    # its environment's reviewers, who see the risky plan in the plan job's summary.
     needs: plan
-    if: needs.plan.outputs.changed == 'true'
+    if: needs.plan.outputs.risky == 'true' && inputs.to != 'production' && inputs.to != 'prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.to }}-approval
+    permissions:
+      contents: read
+    steps:
+      - name: Require reviewers on the approval environment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVAL_ENVIRONMENT: ${{ inputs.to }}-approval
+        run: |
+          # GitHub creates an unknown environment without reviewers, which would approve nothing.
+          if ! gh api "repos/$GITHUB_REPOSITORY/environments/$APPROVAL_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null; then
+            echo "::error::This plan removes a service or changes storage. Give the GitHub environment $APPROVAL_ENVIRONMENT required reviewers, then run again."; exit 1
+          fi
+  deploy:
+    needs: [plan, approve]
+    # After the reviewer approved a risky plan, or straight away for any other plan.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' && (needs.approve.result == 'success' || needs.approve.result == 'skipped' && (needs.plan.outputs.risky != 'true' || inputs.to == 'production' || inputs.to == 'prod')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Required reviewers on this GitHub environment approve the plan shown in the plan job's summary.
@@ -186,6 +209,8 @@ jobs:
           GROMA_INPUT: ${{ toJSON(inputs) }}
           GROMA_IMAGES: ${{ needs.plan.outputs.images }}
           GROMA_PLAN_REVISION: ${{ needs.plan.outputs.revision }}
+          # Reached only after approval (see the approve job, and production's own reviewers).
+          GROMA_APPROVED_RISKY: ${{ needs.plan.outputs.risky }}
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
