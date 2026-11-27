@@ -28,14 +28,13 @@ jobs:
       to: production
       from-target: "${{ vars.GROMA_STAGING_TARGET }}"
       to-target: "${{ vars.GROMA_PRODUCTION_TARGET }}"
-      groma-ref: "${{ vars.GROMA_REF || '__GROMA_REF__' }}"
+      groma-ref: "${{ vars.GROMA_PRODUCTION_REF || vars.GROMA_REF || '__GROMA_REF__' }}"
       config-path: groma.yaml
       require-branch: main
       image-tags: production
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-      GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
   rollback:
     if: github.event_name == 'workflow_dispatch'
     permissions:
@@ -47,10 +46,9 @@ jobs:
       environment: production
       overlay: production
       expected-target: "${{ vars.GROMA_PRODUCTION_TARGET }}"
-      groma-ref: "${{ vars.GROMA_REF || '__GROMA_REF__' }}"
+      groma-ref: "${{ vars.GROMA_PRODUCTION_REF || vars.GROMA_REF || '__GROMA_REF__' }}"
       config-path: groma.yaml
       rollback: true
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-      GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}

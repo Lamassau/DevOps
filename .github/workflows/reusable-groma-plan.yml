@@ -1,5 +1,5 @@
 name: Reusable Groma plan
-# Kept in Lamassau/DevOps. It builds the Groma toolkit from groma-repository at groma-ref
+# Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
 # and calls `groma internal-ci`; keep it in step with that command's inputs.
 # Shows on a pull request what deploying its branch would change on an
 # environment: the same plan `groma plan --env ENV` prints, posted as one
@@ -16,11 +16,11 @@ on:
         required: true
         type: string
       groma-repository:
-        description: Repository the toolkit is checked out from at groma-ref
+        description: Repository publishing Groma releases
         type: string
         default: Lamassau/groma
       groma-ref:
-        description: Reviewed 40-character Groma commit SHA; the toolkit is built from it
+        description: Released 40-character Groma commit SHA, or latest for dev
         required: true
         type: string
       config-path:
@@ -48,7 +48,7 @@ on:
         default: ''
     secrets:
       GROMA_TOKEN:
-        description: Read-only token for the Groma repository (Contents read on Lamassau/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
+        description: Optional read-only token for a private Groma repository; public releases use the caller token
         required: false
       IDEAS_SYNC_TOKEN:
         description: Read-only access to the private workspace repository
@@ -76,13 +76,14 @@ jobs:
         with:
           path: app
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - name: Install verified Groma binary
+        id: groma
+        uses: Lamassau/DevOps/.github/actions/install-groma@main
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
-          path: toolkit
+          allow-latest: ${{ inputs.environment == 'dev' }}
           token: ${{ secrets.GROMA_TOKEN || github.token }}
-          persist-credentials: false
       - name: Check out the private workspace for contract validation
         if: inputs.workspace-repository != ''
         uses: actions/checkout@v4
@@ -92,12 +93,6 @@ jobs:
           path: workspace
           token: ${{ secrets.IDEAS_SYNC_TOKEN }}
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: toolkit/go.mod
-          cache-dependency-path: toolkit/go.sum
-      - run: make build
-        working-directory: toolkit
       - name: List the files the pull request changes
         if: inputs.build && inputs.workspace-repository == ''
         env:
@@ -109,6 +104,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
           if [[ -n "$GROMA_PIPELINE_WORKSPACE" ]]; then
             toolkit/bin/groma internal-ci contract > "$RUNNER_TEMP/groma-plan.json"
             {
@@ -121,7 +117,7 @@ jobs:
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
-          GROMA_TOOLKIT_REF: ${{ inputs.groma-ref }}
+          GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
           GROMA_PLAN_MARKDOWN: ${{ runner.temp }}/groma-plan.md
           GROMA_CHANGED_FILES: ${{ inputs.build && format('{0}/groma-changed-files', runner.temp) || '' }}

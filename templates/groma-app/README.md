@@ -32,3 +32,10 @@ the deployment contract without SSH. A dev tag or manual rollback uses the
 deployment credentials from the caller's `dev` GitHub Environment.
 
 The current templates generate deployment callers. Existing app-specific PR and release checks can keep using their own workflows.
+
+Dev defaults to the latest published Groma snapshot. Set the repository variable
+`GROMA_DEV_REF` to a released commit if a dev pin is needed. Staging and production
+use the generated commit pin, with `GROMA_STAGING_REF` or `GROMA_PRODUCTION_REF`
+overrides (or the common `GROMA_REF`). Every deployment validates its release
+checksum, and multi-job deployments preserve that checksum across the run.
+Public Groma downloads use GitHub's built-in token.
