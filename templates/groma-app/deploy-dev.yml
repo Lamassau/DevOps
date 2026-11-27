@@ -31,6 +31,7 @@ jobs:
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
   deploy:
     if: github.event_name == 'push'
@@ -54,6 +55,7 @@ jobs:
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
   rollback:
     if: github.event_name == 'workflow_dispatch'
@@ -74,4 +76,5 @@ jobs:
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}

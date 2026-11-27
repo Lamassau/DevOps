@@ -96,7 +96,7 @@ jobs:
 
 The deploy workflow optionally checks out a private workspace (inputs `workspace-repository` and `workspace-ref`), pins the validated workspace revision and passes it to Groma. Its deployment job is bound to the caller's GitHub Environment. Store all credentials in the private caller repository or environment, never this public repository.
 
-- Repository secret (read-only checkout): `IDEAS_SYNC_TOKEN` for a private workspace. Public Groma releases use the caller’s built-in GitHub token.
+- Repository secret (read-only checkout): `IDEAS_SYNC_TOKEN` for a private workspace. Public Groma releases use the caller’s built-in GitHub token. Private Groma releases require the caller’s read-only `GROMA_TOKEN`.
 - Environment secrets: `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` (or `KUBECONFIG` for legacy Kubernetes targets).
 - KeePassXC: set environment variables `GROMA_VAULT_REPOSITORY`, `GROMA_VAULT_REF`, `GROMA_VAULT_FILE` and environment secret `GROMA_VAULT_TOKEN`; alternatively provide the encrypted database via `GROMA_VAULT_B64` if it fits GitHub's secret size limit. Supply `GROMA_VAULT_PASSWORD`, or base64-encoded password file `GROMA_VAULT_PASSWORD_FILE_B64`, and optionally a key file `GROMA_VAULT_KEY_FILE_B64`. A key-only database can omit the password. Keep key files separate from the encrypted database.
 - Bitwarden: set environment secret `BWS_ACCESS_TOKEN`, and environment variables `BWS_VERSION` and `BWS_SHA256` for the reviewed official Linux CLI release ZIP (see [Bitwarden CLI](https://bitwarden.com/help/secrets-manager-cli/)). The downloaded binary is digest-verified before use.
@@ -162,7 +162,7 @@ ci:
 ### One-time setup
 
 1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Pin caller workflow references to an approved full commit SHA; update pins in reviewed PRs.
-2. **Public Groma:** no separate `GROMA_TOKEN` is needed. For a private workspace, supply `IDEAS_SYNC_TOKEN` with Contents: read on that repository.
+2. **Groma access:** public releases use the built-in token; private releases require `GROMA_TOKEN` with Contents: read on the Groma repository. For a private workspace, supply `IDEAS_SYNC_TOKEN` with Contents: read on that repository.
 3. **Groma version:** dev defaults to the latest published dev snapshot, optionally overridden by `GROMA_DEV_REF`. Staging and production require a published commit SHA, using `GROMA_STAGING_REF` / `GROMA_PRODUCTION_REF`, then `GROMA_REF`, then the generated default. Validation and deploy jobs use the same revision and archive checksum.
 4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
 5. **Tags:** protect the `dev-*`, `rc-*` and `v*.*.*` tag patterns (Settings → Rules → Rulesets → Tag targets) so only people allowed to deploy can push them.

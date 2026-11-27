@@ -38,4 +38,5 @@ Dev defaults to the latest published Groma snapshot. Set the repository variable
 use the generated commit pin, with `GROMA_STAGING_REF` or `GROMA_PRODUCTION_REF`
 overrides (or the common `GROMA_REF`). Every deployment validates its release
 checksum, and multi-job deployments preserve that checksum across the run.
-Public Groma downloads use GitHub's built-in token.
+Public Groma downloads use GitHub's built-in token. Private Groma downloads use
+the optional read-only repository secret `GROMA_TOKEN`.
