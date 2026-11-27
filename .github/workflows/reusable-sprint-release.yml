@@ -4,7 +4,7 @@ on:
     inputs:
       pull-request:
         required: true
-        type: number
+        type: string
       image-plan:
         description: Script that emits source images as JSON objects with a tag field
         required: true
@@ -27,6 +27,7 @@ jobs:
       - name: Verify sprint merge
         run: |
           [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
             jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
               .merged and .base.ref == "main" and (.head.ref | startswith("sprint/"))
