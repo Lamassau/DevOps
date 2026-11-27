@@ -43,6 +43,14 @@ on:
         description: Optional JSON build definitions. Empty uses services.<name>.build from groma.yaml, else builds web from ./Dockerfile
         type: string
         default: ''
+      require-branch:
+        description: Optional branch, such as develop, that the commit being deployed must be on (a dev-* tag on a develop commit)
+        type: string
+        default: ''
+      image-tags:
+        description: Optional extra GHCR tags for built images, space-separated (such as dev); a git tag that triggered the run is added too
+        type: string
+        default: ''
     secrets:
       GROMA_TOKEN:
         description: Read-only token for the Groma repository (Contents read on Lamassau/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
@@ -113,6 +121,20 @@ jobs:
           path: workspace
           token: ${{ secrets.IDEAS_SYNC_TOKEN }}
           persist-credentials: false
+      - name: Require the commit on the release branch
+        if: inputs.require-branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.require-branch }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]
+          # "behind" or "identical": the commit is already part of the branch.
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BRANCH...$SHA" --jq .status)"
+          if [[ "$status" != identical && "$status" != behind ]]; then
+            echo "::error::$GITHUB_REF_NAME ($SHA) is not on $BRANCH; tag a commit on $BRANCH"; exit 1
+          fi
       - name: Record workspace revision
         id: workspace-revision
         if: inputs.workspace-repository != ''
@@ -198,9 +220,24 @@ jobs:
         id: coordinates
         env:
           SERVICE: ${{ matrix.service }}
+          EXTRA_TAGS: ${{ inputs.image-tags }}
         run: |
+          set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}-${SERVICE}"
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          # The commit, the extra tags (such as dev) and the git tag that started the run.
+          tags=("$GITHUB_SHA")
+          read -ra extra <<< "$EXTRA_TAGS"
+          tags+=("${extra[@]}")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tags+=("$GITHUB_REF_NAME"); fi
+          {
+            echo "tags<<GROMA_EOF"
+            for tag in "${tags[@]}"; do
+              [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "::error::invalid image tag $tag"; exit 1; }
+              echo "$image:$tag"
+            done
+            echo "GROMA_EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         id: image
         with:
@@ -211,7 +248,11 @@ jobs:
           platforms: ${{ matrix.platformsText }}
           secret-files: ${{ steps.build-secrets.outputs.files }}
           push: true
-          tags: ${{ steps.coordinates.outputs.image }}:${{ github.sha }}
+          tags: ${{ steps.coordinates.outputs.tags }}
+          # Promotion to staging and production checks this commit is on main.
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - name: Remove BuildKit secret files
         if: always()
         run: rm -rf "$RUNNER_TEMP/groma-build-secrets-${{ matrix.service }}"

@@ -4,7 +4,8 @@ name: Reusable Groma promote
 # Promotes what one environment runs to the next: the plan job reads the images
 # the source runs (its image lock, or its active release) and plans the target
 # with them; the deploy job waits for the target environment's required
-# reviewers, then deploys exactly those images, bound to that plan's revision.
+# reviewers, then deploys exactly those images, bound to that plan's revision,
+# and adds image-tags and the git tag that started the run to them in GHCR.
 on:
   workflow_call:
     inputs:
@@ -35,6 +36,14 @@ on:
       config-path:
         type: string
         default: groma.yaml
+      require-branch:
+        description: Optional branch, such as main, that the tagged commit and the promoted images' source commits must be on
+        type: string
+        default: ''
+      image-tags:
+        description: Optional GHCR tags to add to the promoted images after the deploy, space-separated (such as staging); a git tag that triggered the run is added too
+        type: string
+        default: ''
     secrets:
       GROMA_TOKEN:
         description: Read-only token for the Groma repository (Contents read on Lamassau/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
@@ -59,6 +68,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      packages: read
     outputs:
       images: ${{ steps.plan.outputs.images }}
       revision: ${{ steps.plan.outputs.revision }}
@@ -75,6 +85,20 @@ jobs:
           path: toolkit
           token: ${{ secrets.GROMA_TOKEN || github.token }}
           persist-credentials: false
+      - name: Require the tagged commit on the release branch
+        if: inputs.require-branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.require-branch }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]
+          # "behind" or "identical": the commit is already part of the branch.
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BRANCH...$SHA" --jq .status)"
+          if [[ "$status" != identical && "$status" != behind ]]; then
+            echo "::error::$GITHUB_REF_NAME ($SHA) is not on $BRANCH; tag a commit on $BRANCH"; exit 1
+          fi
       - uses: actions/setup-go@v5
         with:
           go-version-file: toolkit/go.mod
@@ -91,6 +115,34 @@ jobs:
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
+      - uses: docker/login-action@v3
+        if: inputs.require-branch != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Require the promoted images to be built from the release branch
+        if: inputs.require-branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.require-branch }}
+          IMAGES: ${{ steps.plan.outputs.images }}
+        run: |
+          set -euo pipefail
+          # Only this repository's GHCR images carry the revision label the deploy workflow sets.
+          own="ghcr.io/${GITHUB_REPOSITORY,,}-"
+          while IFS= read -r image; do
+            [[ "$image" == "$own"* ]] || continue
+            revision="$(docker buildx imagetools inspect "$image" --format '{{json .Image}}' |
+              jq -r 'if has("config") then .config.Labels else ([.[]][0].config.Labels) end | .["org.opencontainers.image.revision"] // empty')"
+            if [[ ! "$revision" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::$image has no source revision label; deploy the source environment again from CI first"; exit 1
+            fi
+            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BRANCH...$revision" --jq .status)"
+            if [[ "$status" != identical && "$status" != behind ]]; then
+              echo "::error::$image was built from $revision, which is not on $BRANCH; merge it first"; exit 1
+            fi
+          done < <(printf '%s' "$IMAGES" | jq -r '.[]')
   deploy:
     needs: plan
     if: needs.plan.outputs.changed == 'true'
@@ -137,3 +189,36 @@ jobs:
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
+  tag:
+    needs: [plan, deploy]
+    # After the deploy, or straight after the plan when the target already runs these images.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped' && needs.plan.outputs.changed != 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the promoted images in GHCR
+        env:
+          IMAGES: ${{ needs.plan.outputs.images }}
+          EXTRA_TAGS: ${{ inputs.image-tags }}
+        run: |
+          set -euo pipefail
+          read -ra tags <<< "$EXTRA_TAGS"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tags+=("$GITHUB_REF_NAME"); fi
+          [[ ${#tags[@]} -gt 0 ]] || exit 0
+          own="ghcr.io/${GITHUB_REPOSITORY,,}-"
+          while IFS= read -r image; do
+            [[ "$image" == "$own"* ]] || continue # only this repository's packages can be tagged
+            repository="${image%@*}"
+            for tag in "${tags[@]}"; do
+              [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "::error::invalid image tag $tag"; exit 1; }
+              docker buildx imagetools create --tag "$repository:$tag" "$image"
+            done
+          done < <(printf '%s' "$IMAGES" | jq -r '.[]')
