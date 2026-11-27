@@ -1,4 +1,5 @@
 name: Reusable Groma build and deploy
+# With rollback: true it puts back the previous release instead (see the rollback job).
 # Kept in Lamassau/DevOps. It builds the Groma toolkit from groma-repository at groma-ref
 # and calls `groma internal-ci`; keep it in step with that command's inputs.
 on:
@@ -51,6 +52,10 @@ on:
         description: Optional extra GHCR tags for built images, space-separated (such as dev); a git tag that triggered the run is added too
         type: string
         default: ''
+      rollback:
+        description: Instead of deploying, put back the release the environment ran before its current one (the application release, never database contents)
+        type: boolean
+        default: false
     secrets:
       GROMA_TOKEN:
         description: Read-only token for the Groma repository (Contents read on Lamassau/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
@@ -89,7 +94,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   validate:
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !inputs.rollback
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -273,7 +278,7 @@ jobs:
   deploy:
     needs: [validate, build]
     # Runs after a successful build, or straight after validation when build is false.
-    if: ${{ !cancelled() && needs.validate.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped' && !inputs.build) }}
+    if: ${{ !cancelled() && !inputs.rollback && needs.validate.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped' && !inputs.build) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: ${{ inputs.environment }}
@@ -407,3 +412,51 @@ jobs:
       - name: Remove temporary vault inputs
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/groma-vault-inputs" "$GITHUB_WORKSPACE/encrypted-vault"
+  rollback:
+    # Run by hand: the caller passes rollback: true from its workflow_dispatch.
+    if: inputs.rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ inputs.groma-ref }}
+          path: toolkit
+          token: ${{ secrets.GROMA_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: toolkit/go.mod
+          cache-dependency-path: toolkit/go.sum
+      - run: make build
+        working-directory: toolkit
+      - name: Recheck production approval policy
+        if: inputs.environment == 'production' || inputs.environment == 'prod'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
+      - name: Roll back and verify public endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          toolkit/bin/groma internal-ci rollback
+        env:
+          APP_ROOT: ${{ github.workspace }}/app
+          GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
+          GROMA_TOOLKIT_REF: ${{ inputs.groma-ref }}
+          GROMA_INPUT: ${{ toJSON(inputs) }}

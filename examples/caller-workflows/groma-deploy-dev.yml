@@ -9,6 +9,7 @@ on:
     branches: [develop]
   push:
     tags: ['dev-*']
+  workflow_dispatch: # Run workflow by hand = roll dev back to its previous release
 permissions:
   contents: read
 jobs:
@@ -45,6 +46,23 @@ jobs:
       build: true
       require-branch: develop
       image-tags: dev
+    secrets:
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
+  rollback:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      actions: read
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@main
+    with:
+      environment: dev
+      overlay: dev
+      expected-target: "${{ vars.GROMA_DEV_TARGET || 'deploy@dev-01.example.com' }}"
+      groma-ref: "${{ vars.GROMA_REF || 'REPLACE_WITH_REVIEWED_GROMA_SHA' }}"
+      config-path: groma.yaml
+      rollback: true
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
