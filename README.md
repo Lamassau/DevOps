@@ -102,17 +102,33 @@ The deploy workflow optionally checks out a private workspace (inputs `workspace
 - Bitwarden: set environment secret `BWS_ACCESS_TOKEN`, and environment variables `BWS_VERSION` and `BWS_SHA256` for the reviewed official Linux CLI release ZIP (see [Bitwarden CLI](https://bitwarden.com/help/secrets-manager-cli/)). The downloaded binary is digest-verified before use.
 - The provider-aware CI contract resolves and provisions only after verifying the reviewed Compose target and storage plan. The vault files are private temporary files, not artifacts. Production requires the environment approval policy and pinned images; ordinary builds and PR workflows do not receive remote vault credentials.
 
-When deploying from a local machine, the same Groma provider settings accept a locally accessible vault plus a hidden prompt, an environment password, a protected password file or a key file; CI does not need access.
+Groma apps deploy only from CI; `groma deploy` and `groma rollback` refuse to run on a laptop. The same Groma provider settings still accept a locally accessible vault for `groma up`.
 
 ## Groma workflows
 
 Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one checks out Groma at a reviewed commit (`groma-ref`), builds it, and runs `groma internal-ci`, which checks that the app's resolved target matches the expected one before doing anything.
 
+**Git tags decide what deploys.** Deploys run only in CI, from these tags:
+
+| Tag | On a commit of | Does | GHCR tags added |
+|---|---|---|---|
+| `dev-*` (such as `dev-42`) | `develop` | Builds each service, pushes it and deploys dev | the commit SHA, `dev`, the git tag |
+| `rc-*` (such as `rc-1.4.0`) | `main` | Promotes the images dev runs to staging, with no rebuild | `staging`, the git tag |
+| `v*.*.*` (such as `v1.4.0`) | `main` | Promotes the images staging runs to production, after the `production` environment's reviewers approve | `production`, the git tag |
+
+A tag on a commit that is not on its branch fails the run. Promotion also checks that each promoted image was built from a commit on `main` (the `org.opencontainers.image.revision` label the deploy workflow sets), so code that only reached `develop` can't reach staging. To deploy:
+
+```sh
+git tag dev-42 && git push origin dev-42      # on a develop commit
+git tag rc-1.4.0 && git push origin rc-1.4.0  # on main, after develop is merged
+git tag v1.4.0 && git push origin v1.4.0      # on main, once staging looks right
+```
+
 | Workflow | Does | Called by |
 |---|---|---|
-| `reusable-groma-deploy.yml` | Deploys an environment. With `build: true`, it first builds and pushes each service's image to `ghcr.io/OWNER/REPO-SERVICE` and deploys those digests. | The app's `deploy-dev.yml`, on pushes to `develop` |
+| `reusable-groma-deploy.yml` | Deploys an environment. With `build: true`, it first builds and pushes each service's image to `ghcr.io/OWNER/REPO-SERVICE` (tagged with the commit, `image-tags` and the git tag) and deploys those digests. `require-branch` refuses a commit that is not on that branch. | The app's `deploy-dev.yml`, on `dev-*` tags |
 | `reusable-groma-plan.yml` | Posts on a pull request what merging would change, as one comment updated on each push. With `build: true`, it also lists the services the merge rebuilds. Changes nothing. | The app's `deploy-dev.yml`, on pull requests |
-| `reusable-groma-promote.yml` | Promotes the images one environment runs to another. A plan job writes the plan to the run summary; a deploy job waits for the target GitHub environment's reviewers, then deploys exactly those images, bound to the plan. | The app's `promote.yml`, by hand |
+| `reusable-groma-promote.yml` | Promotes the images one environment runs to another. A plan job writes the plan to the run summary; a deploy job waits for the target GitHub environment's reviewers, then deploys exactly those images, bound to the plan. A last job adds `image-tags` and the git tag to those images in GHCR. | The app's `deploy-staging.yml` (`rc-*` tags) and `deploy-production.yml` (`v*.*.*` tags) |
 | `reusable-groma-pr-version.yml` | Sets `VERSION` and `CHANGELOG.md` from the pull request title. | The app's `pr-version.yml` |
 
 `groma new` writes the callers when the workspace's `apps.yaml` names these workflows:
@@ -125,11 +141,11 @@ ci:
   versionWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-pr-version.yml@main
 ```
 
-`groma repos apply` keeps the `pr-version.yml` callers in step. Examples are in `examples/caller-workflows/groma-*.yml`.
+Examples are in `examples/caller-workflows/groma-*.yml`.
 
 **Inputs** (all take `groma-ref`, a full 40-character Groma commit, and `groma-repository`, default `Lamassau/groma`):
-- deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`;
-- promote: `from`, `to`, `from-target`, `to-target`, `config-path`;
+- deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`; deploy also takes `require-branch` and `image-tags`;
+- promote: `from`, `to`, `from-target`, `to-target`, `config-path`, `require-branch`, `image-tags`;
 - pr-version: `base-branch`.
 
 **Secrets:** `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` (Compose hosts) or `KUBECONFIG`; `GROMA_TOKEN` (below); `BOT_TOKEN` for pr-version; optional `BUILD_SECRETS` for deploy.
@@ -139,7 +155,8 @@ ci:
 1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Pin caller workflow references to an approved full commit SHA; update pins in reviewed PRs.
 2. **`GROMA_TOKEN`:** Groma's repository is private, and a caller's own `GITHUB_TOKEN` can't read it. Create a fine-grained token with only **Contents: Read** on `Lamassau/groma`, and save it as the organization secret `GROMA_TOKEN`. The callers pass it on, and it is used only to check out the toolkit.
 3. **`groma-ref`** (the GitHub variable `GROMA_REF` in the callers) must be a Groma commit whose `internal-ci` matches these workflows. Promotion and the rebuild list need a Groma that has them.
-4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging` and `production` with required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
+4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging` and `production`; `production` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
+5. **Tags:** protect the `dev-*`, `rc-*` and `v*.*.*` tag patterns (Settings → Rules → Rulesets → Tag targets) so only people allowed to deploy can push them.
 
 **Changing them:** `groma internal-ci` is the interface between these files and Groma. When Groma changes that command's inputs, change these workflows in the same release.
 
