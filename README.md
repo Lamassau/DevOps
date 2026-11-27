@@ -126,6 +126,16 @@ git tag v1.4.0 && git push origin v1.4.0      # on main, once staging looks righ
 
 To go back, open the environment's workflow in the app's Actions tab (**Dev**, **Staging** or **Production**) and click **Run workflow**: run by hand, it puts back the release that environment ran before its current one (the application release, never database contents). Production waits for its reviewers.
 
+**Risky changes** are a plan that removes a service or changes storage (a volume renamed, moved or resized). Groma refuses them unless told they are expected:
+
+| Environment | A risky plan |
+|---|---|
+| dev | Deploys without asking (`allow-risky: true` in `deploy-dev.yml`) |
+| staging | Waits for a reviewer on the GitHub environment `staging-approval`; without reviewers there, it fails and says so |
+| production | Waits for the `production` reviewers, as every production deploy does; they see the risky plan in the plan job's summary |
+
+Protected services (`protectedServices` in `groma.yaml`) stay out of reach in production either way.
+
 | Workflow | Does | Called by |
 |---|---|---|
 | `reusable-groma-deploy.yml` | Deploys an environment. With `build: true`, it first builds and pushes each service's image to `ghcr.io/OWNER/REPO-SERVICE` (tagged with the commit, `image-tags` and the git tag) and deploys those digests. `require-branch` refuses a commit that is not on that branch. With `rollback: true` it instead puts back the release the environment ran before its current one (the application release, never database contents). | The app's `deploy-dev.yml` (on `dev-*` tags; Run workflow by hand rolls dev back), and the rollback of `deploy-staging.yml` and `deploy-production.yml` |
@@ -143,7 +153,7 @@ ci:
 `groma new` writes them into a new app, and `groma workspace ci --apply` writes them into every app in `apps.yaml` and commits them there (you push). **To change what every app runs, change a template here**, merge it, then run `groma workspace ci --apply`. Deleting a template removes that file from every app.
 
 **Inputs** (all take `groma-ref`, a full 40-character Groma commit, and `groma-repository`, default `Lamassau/groma`):
-- deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`; deploy also takes `require-branch`, `image-tags` and `rollback`;
+- deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`; deploy also takes `require-branch`, `image-tags`, `allow-risky` and `rollback`;
 - promote: `from`, `to`, `from-target`, `to-target`, `config-path`, `require-branch`, `image-tags`;
 - pr-version: `base-branch`.
 
@@ -154,7 +164,7 @@ ci:
 1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Pin caller workflow references to an approved full commit SHA; update pins in reviewed PRs.
 2. **`GROMA_TOKEN`:** Groma's repository is private, and a caller's own `GITHUB_TOKEN` can't read it. Create a fine-grained token with only **Contents: Read** on `Lamassau/groma`, and save it as the organization secret `GROMA_TOKEN`. The callers pass it on, and it is used only to check out the toolkit.
 3. **`groma-ref`** (the GitHub variable `GROMA_REF` in the callers) must be a Groma commit whose `internal-ci` matches these workflows. Promotion and the rebuild list need a Groma that has them.
-4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging` and `production`; `production` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
+4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
 5. **Tags:** protect the `dev-*`, `rc-*` and `v*.*.*` tag patterns (Settings → Rules → Rulesets → Tag targets) so only people allowed to deploy can push them.
 
 **Changing them:** `groma internal-ci` is the interface between these files and Groma. When Groma changes that command's inputs, change these workflows in the same release.

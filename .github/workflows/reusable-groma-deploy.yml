@@ -52,6 +52,10 @@ on:
         description: Optional extra GHCR tags for built images, space-separated (such as dev); a git tag that triggered the run is added too
         type: string
         default: ''
+      allow-risky:
+        description: Deploy a plan that removes a service or changes storage without asking (dev only; staging and production promote with a reviewer's approval)
+        type: boolean
+        default: false
       rollback:
         description: Instead of deploying, put back the release the environment ran before its current one (the application release, never database contents)
         type: boolean
@@ -151,6 +155,10 @@ jobs:
           cache-dependency-path: toolkit/go.sum
       - run: make build
         working-directory: toolkit
+      - name: Keep risky changes behind a review outside dev
+        if: inputs.allow-risky && (inputs.environment == 'production' || inputs.environment == 'prod' || startsWith(inputs.environment, 'stag'))
+        run: |
+          echo "::error::allow-risky is for dev; staging and production promote with a reviewer's approval"; exit 1
       - name: Require reviewed production images
         if: (inputs.environment == 'production' || inputs.environment == 'prod') && inputs.build
         run: |
