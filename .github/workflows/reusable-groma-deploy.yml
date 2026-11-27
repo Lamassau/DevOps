@@ -1,6 +1,6 @@
 name: Reusable Groma build and deploy
 # With rollback: true it puts back the previous release instead (see the rollback job).
-# Kept in Lamassau/DevOps. It builds the Groma toolkit from groma-repository at groma-ref
+# Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
 # and calls `groma internal-ci`; keep it in step with that command's inputs.
 on:
   workflow_call:
@@ -14,11 +14,11 @@ on:
         required: true
         type: string
       groma-repository:
-        description: Repository the Groma toolkit is checked out from at groma-ref
+        description: Repository publishing Groma releases
         type: string
         default: Lamassau/groma
       groma-ref:
-        description: Reviewed 40-character Groma commit SHA; must match the toolkit checkout
+        description: Released 40-character Groma commit SHA, or latest for dev
         required: true
         type: string
       config-path:
@@ -62,7 +62,7 @@ on:
         default: false
     secrets:
       GROMA_TOKEN:
-        description: Read-only token for the Groma repository (Contents read on Lamassau/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
+        description: Optional read-only token for a private Groma repository; public releases use the caller token
         required: false
       IDEAS_SYNC_TOKEN:
         description: Read-only access to the private workspace repository
@@ -107,20 +107,22 @@ jobs:
     outputs:
       matrix: ${{ steps.contract.outputs.matrix }}
       project: ${{ steps.contract.outputs.project }}
-      toolkit_ref: ${{ inputs.groma-ref }}
+      toolkit_ref: ${{ steps.groma.outputs.revision }}
+      toolkit_checksum: ${{ steps.groma.outputs.checksum }}
       workspace_ref: ${{ steps.workspace-revision.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           path: app
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - name: Install verified Groma binary
+        id: groma
+        uses: Lamassau/DevOps/.github/actions/install-groma@main
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
-          path: toolkit
+          allow-latest: ${{ inputs.environment == 'dev' }}
           token: ${{ secrets.GROMA_TOKEN || github.token }}
-          persist-credentials: false
       - name: Check out private workspace metadata
         if: inputs.workspace-repository != ''
         uses: actions/checkout@v4
@@ -149,12 +151,6 @@ jobs:
         if: inputs.workspace-repository != ''
         working-directory: workspace
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: toolkit/go.mod
-          cache-dependency-path: toolkit/go.sum
-      - run: make build
-        working-directory: toolkit
       - name: Keep risky changes behind a review outside dev
         if: inputs.allow-risky && (inputs.environment == 'production' || inputs.environment == 'prod' || startsWith(inputs.environment, 'stag'))
         run: |
@@ -171,11 +167,13 @@ jobs:
         run: ../toolkit/bin/groma config validate --env "$DEPLOYMENT_ENVIRONMENT"
       - name: Validate build definitions and target
         id: contract
-        run: toolkit/bin/groma internal-ci contract
+        run: |
+          export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
+          toolkit/bin/groma internal-ci contract
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
-          GROMA_TOOLKIT_REF: ${{ inputs.groma-ref }}
+          GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
       - name: Require production approval policy
         if: inputs.environment == 'production' || inputs.environment == 'prod'
@@ -298,13 +296,15 @@ jobs:
         with:
           path: app
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - name: Install verified Groma binary
+        id: groma
+        uses: Lamassau/DevOps/.github/actions/install-groma@main
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.validate.outputs.toolkit_ref }}
-          path: toolkit
+          allow-latest: false
           token: ${{ secrets.GROMA_TOKEN || github.token }}
-          persist-credentials: false
+          checksum: ${{ needs.validate.outputs.toolkit_checksum }}
       - name: Check out the validated workspace revision
         if: inputs.workspace-repository != ''
         uses: actions/checkout@v4
@@ -314,12 +314,6 @@ jobs:
           path: workspace
           token: ${{ secrets.IDEAS_SYNC_TOKEN }}
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: toolkit/go.mod
-          cache-dependency-path: toolkit/go.sum
-      - run: make build
-        working-directory: toolkit
       - uses: actions/download-artifact@v4
         if: inputs.build
         with:
@@ -403,6 +397,7 @@ jobs:
           set -euo pipefail
           eval "$(ssh-agent -s)" >/dev/null
           trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
           toolkit/bin/groma internal-ci deploy
         env:
           APP_ROOT: ${{ github.workspace }}/app
@@ -415,7 +410,7 @@ jobs:
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
-          GROMA_TOOLKIT_REF: ${{ needs.validate.outputs.toolkit_ref }}
+          GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
       - name: Remove temporary vault inputs
         if: always()
@@ -434,13 +429,14 @@ jobs:
         with:
           path: app
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - name: Install verified Groma binary
+        id: groma
+        uses: Lamassau/DevOps/.github/actions/install-groma@main
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
-          path: toolkit
+          allow-latest: ${{ inputs.environment == 'dev' }}
           token: ${{ secrets.GROMA_TOKEN || github.token }}
-          persist-credentials: false
       - name: Check out private workspace metadata
         if: inputs.workspace-repository != ''
         uses: actions/checkout@v4
@@ -450,12 +446,6 @@ jobs:
           path: workspace
           token: ${{ secrets.IDEAS_SYNC_TOKEN }}
           persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: toolkit/go.mod
-          cache-dependency-path: toolkit/go.sum
-      - run: make build
-        working-directory: toolkit
       - name: Recheck production approval policy
         if: inputs.environment == 'production' || inputs.environment == 'prod'
         env:
@@ -517,6 +507,7 @@ jobs:
           set -euo pipefail
           eval "$(ssh-agent -s)" >/dev/null
           trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
           toolkit/bin/groma internal-ci rollback
         env:
           APP_ROOT: ${{ github.workspace }}/app
@@ -525,7 +516,7 @@ jobs:
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
-          GROMA_TOOLKIT_REF: ${{ inputs.groma-ref }}
+          GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
       - name: Remove temporary vault inputs
         if: always()

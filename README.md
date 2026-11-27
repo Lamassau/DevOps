@@ -96,7 +96,7 @@ jobs:
 
 The deploy workflow optionally checks out a private workspace (inputs `workspace-repository` and `workspace-ref`), pins the validated workspace revision and passes it to Groma. Its deployment job is bound to the caller's GitHub Environment. Store all credentials in the private caller repository or environment, never this public repository.
 
-- Repository secrets (read-only checkout): `GROMA_TOKEN`, `IDEAS_SYNC_TOKEN`.
+- Repository secret (read-only checkout): `IDEAS_SYNC_TOKEN` for a private workspace. Public Groma releases use the caller’s built-in GitHub token.
 - Environment secrets: `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` (or `KUBECONFIG` for legacy Kubernetes targets).
 - KeePassXC: set environment variables `GROMA_VAULT_REPOSITORY`, `GROMA_VAULT_REF`, `GROMA_VAULT_FILE` and environment secret `GROMA_VAULT_TOKEN`; alternatively provide the encrypted database via `GROMA_VAULT_B64` if it fits GitHub's secret size limit. Supply `GROMA_VAULT_PASSWORD`, or base64-encoded password file `GROMA_VAULT_PASSWORD_FILE_B64`, and optionally a key file `GROMA_VAULT_KEY_FILE_B64`. A key-only database can omit the password. Keep key files separate from the encrypted database.
 - Bitwarden: set environment secret `BWS_ACCESS_TOKEN`, and environment variables `BWS_VERSION` and `BWS_SHA256` for the reviewed official Linux CLI release ZIP (see [Bitwarden CLI](https://bitwarden.com/help/secrets-manager-cli/)). The downloaded binary is digest-verified before use.
@@ -106,7 +106,7 @@ Groma apps deploy only from CI; `groma deploy` and `groma rollback` refuse to ru
 
 ## Groma workflows
 
-Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one checks out Groma at a reviewed commit (`groma-ref`), builds it, and runs `groma internal-ci`, which checks that the app's resolved target matches the expected one before doing anything.
+Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one downloads a native Groma release, verifies its SHA-256 checksum and embedded revision, and runs `groma internal-ci`, which checks that the app's resolved target matches the expected one before doing anything.
 
 **Git tags decide what deploys.** Deploys run only in CI, from these tags:
 
@@ -152,18 +152,18 @@ ci:
 
 `groma new` writes them into a new app, and `groma workspace ci --apply` writes them into every app in `apps.yaml` and commits them there (you push). **To change what every app runs, change a template here**, merge it, then run `groma workspace ci --apply`. Deleting a template removes that file from every app.
 
-**Inputs** (all take `groma-ref`, a full 40-character Groma commit, and `groma-repository`, default `Lamassau/groma`):
+**Inputs** (all take `groma-ref`, a published full 40-character Groma commit or `latest` for dev, and `groma-repository`, default `Lamassau/groma`):
 - deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`; deploy also takes `require-branch`, `image-tags`, `allow-risky` and `rollback`;
 - promote: `from`, `to`, `from-target`, `to-target`, `config-path`, `require-branch`, `image-tags`;
 - pr-version: `base-branch`.
 
-**Secrets:** `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` (Compose hosts) or `KUBECONFIG`; `GROMA_TOKEN` (below); `BOT_TOKEN` for pr-version; optional `BUILD_SECRETS` for deploy.
+**Secrets:** `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` (Compose hosts) or `KUBECONFIG`; `IDEAS_SYNC_TOKEN` for private workspace access; optional `BUILD_SECRETS` for deploy.
 
 ### One-time setup
 
 1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Pin caller workflow references to an approved full commit SHA; update pins in reviewed PRs.
-2. **`GROMA_TOKEN`:** Groma's repository is private, and a caller's own `GITHUB_TOKEN` can't read it. Create a fine-grained token with only **Contents: Read** on `Lamassau/groma`, and save it as the organization secret `GROMA_TOKEN`. The callers pass it on, and it is used only to check out the toolkit.
-3. **`groma-ref`** (the GitHub variable `GROMA_REF` in the callers) must be a Groma commit whose `internal-ci` matches these workflows. Promotion and the rebuild list need a Groma that has them.
+2. **Public Groma:** no separate `GROMA_TOKEN` is needed. For a private workspace, supply `IDEAS_SYNC_TOKEN` with Contents: read on that repository.
+3. **Groma version:** dev defaults to the latest published dev snapshot, optionally overridden by `GROMA_DEV_REF`. Staging and production require a published commit SHA, using `GROMA_STAGING_REF` / `GROMA_PRODUCTION_REF`, then `GROMA_REF`, then the generated default. Validation and deploy jobs use the same revision and archive checksum.
 4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
 5. **Tags:** protect the `dev-*`, `rc-*` and `v*.*.*` tag patterns (Settings → Rules → Rulesets → Tag targets) so only people allowed to deploy can push them.
 
