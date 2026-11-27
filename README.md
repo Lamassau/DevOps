@@ -197,3 +197,9 @@ it into an isolated agent (with an optional vault-backed passphrase);
 hosts without a vault key reference. Enki is optional; `ENKI_URL` and
 `ENKI_OVERRIDES` are optional environment variables and its scoped credentials
 can be read from the environment vault.
+
+A service that needs a locally compiled base image may declare a single
+`linux/amd64` platform and include `scripts/groma-build/<service>.sh` in its
+repository. The build job runs the script before registry login and uses the
+native Docker builder to consume the base image. Other services keep their
+standard multi-platform Buildx builds.
