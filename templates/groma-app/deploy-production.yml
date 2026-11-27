@@ -41,6 +41,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: write # required by the reusable workflow build job, which rollback skips
     uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@main
     with:
       environment: production
