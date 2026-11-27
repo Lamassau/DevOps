@@ -23,3 +23,12 @@ Groma fills in these placeholders for each app:
 | `__GROMA_APP__` | The app's name in `apps.yaml` |
 
 Every file must start with `# Managed by Groma`, so Groma can tell its files from hand-written ones.
+
+For a private workspace, set the caller repository variable
+`GROMA_WORKSPACE_REPOSITORY` to `owner/repo` and its `IDEAS_SYNC_TOKEN`
+secret to a token with Contents: read on that workspace. Set
+`GROMA_WORKSPACE_REF` only if it differs from `main`. Pull requests check
+the deployment contract without SSH. A dev tag or manual rollback uses the
+deployment credentials from the caller's `dev` GitHub Environment.
+
+The current templates generate deployment callers. Existing app-specific PR and release checks can keep using their own workflows.

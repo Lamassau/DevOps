@@ -26,10 +26,13 @@ jobs:
       groma-ref: "${{ vars.GROMA_REF || '__GROMA_REF__' }}"
       config-path: groma.yaml
       build: true
+      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY }}
+      workspace-ref: ${{ vars.GROMA_WORKSPACE_REF || 'main' }}
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
+      IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
   deploy:
     if: github.event_name == 'push'
     permissions:
@@ -43,6 +46,8 @@ jobs:
       expected-target: "${{ vars.GROMA_DEV_TARGET || '__GROMA_DEV_TARGET__' }}"
       groma-ref: "${{ vars.GROMA_REF || '__GROMA_REF__' }}"
       config-path: groma.yaml
+      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY }}
+      workspace-ref: ${{ vars.GROMA_WORKSPACE_REF || 'main' }}
       build: true
       require-branch: develop
       image-tags: dev
@@ -51,6 +56,7 @@ jobs:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
+      IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
   rollback:
     if: github.event_name == 'workflow_dispatch'
     permissions:
@@ -63,8 +69,11 @@ jobs:
       expected-target: "${{ vars.GROMA_DEV_TARGET || '__GROMA_DEV_TARGET__' }}"
       groma-ref: "${{ vars.GROMA_REF || '__GROMA_REF__' }}"
       config-path: groma.yaml
+      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY }}
+      workspace-ref: ${{ vars.GROMA_WORKSPACE_REF || 'main' }}
       rollback: true
     secrets:
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
+      IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
