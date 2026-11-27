@@ -24,6 +24,7 @@ Central reusable GitHub Actions for Lamassau repositories.
 - `.github/workflows/reusable-groma-deploy.yml`
 - `.github/workflows/reusable-groma-plan.yml`
 - `.github/workflows/reusable-groma-promote.yml`
+- `.github/workflows/reusable-groma-rollback.yml`
 - `.github/workflows/reusable-groma-pr-version.yml`
 - `.github/actions/setup-node-pnpm/action.yml`
 
@@ -124,11 +125,14 @@ git tag rc-1.4.0 && git push origin rc-1.4.0  # on main, after develop is merged
 git tag v1.4.0 && git push origin v1.4.0      # on main, once staging looks right
 ```
 
+To go back, run **Actions → Rollback** in the app and pick the environment: it puts back the release that ran before the current one (the application release, never database contents). Production waits for its reviewers.
+
 | Workflow | Does | Called by |
 |---|---|---|
 | `reusable-groma-deploy.yml` | Deploys an environment. With `build: true`, it first builds and pushes each service's image to `ghcr.io/OWNER/REPO-SERVICE` (tagged with the commit, `image-tags` and the git tag) and deploys those digests. `require-branch` refuses a commit that is not on that branch. | The app's `deploy-dev.yml`, on `dev-*` tags |
 | `reusable-groma-plan.yml` | Posts on a pull request what merging would change, as one comment updated on each push. With `build: true`, it also lists the services the merge rebuilds. Changes nothing. | The app's `deploy-dev.yml`, on pull requests |
 | `reusable-groma-promote.yml` | Promotes the images one environment runs to another. A plan job writes the plan to the run summary; a deploy job waits for the target GitHub environment's reviewers, then deploys exactly those images, bound to the plan. A last job adds `image-tags` and the git tag to those images in GHCR. | The app's `deploy-staging.yml` (`rc-*` tags) and `deploy-production.yml` (`v*.*.*` tags) |
+| `reusable-groma-rollback.yml` | Puts back the release an environment ran before its current one (the application release, never database contents). Bound to the environment, so production waits for its reviewers. | The app's `rollback.yml`, by hand (Actions → Rollback) |
 | `reusable-groma-pr-version.yml` | Sets `VERSION` and `CHANGELOG.md` from the pull request title. | The app's `pr-version.yml` |
 
 `groma new` writes the callers when the workspace's `apps.yaml` names these workflows:
@@ -138,6 +142,7 @@ ci:
   deployWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@main
   planWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@main
   promoteWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@main
+  rollbackWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-rollback.yml@main
   versionWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-pr-version.yml@main
 ```
 
@@ -146,6 +151,7 @@ Examples are in `examples/caller-workflows/groma-*.yml`.
 **Inputs** (all take `groma-ref`, a full 40-character Groma commit, and `groma-repository`, default `Lamassau/groma`):
 - deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`; deploy also takes `require-branch` and `image-tags`;
 - promote: `from`, `to`, `from-target`, `to-target`, `config-path`, `require-branch`, `image-tags`;
+- rollback: `environment`, `expected-target`, `config-path`, `overlay`;
 - pr-version: `base-branch`.
 
 **Secrets:** `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` (Compose hosts) or `KUBECONFIG`; `GROMA_TOKEN` (below); `BOT_TOKEN` for pr-version; optional `BUILD_SECRETS` for deploy.
