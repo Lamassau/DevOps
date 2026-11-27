@@ -57,6 +57,12 @@ jobs:
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
+      GROMA_VAULT_TOKEN: ${{ secrets.GROMA_VAULT_TOKEN }}
+      GROMA_VAULT_B64: ${{ secrets.GROMA_VAULT_B64 }}
+      GROMA_VAULT_KEY_FILE_B64: ${{ secrets.GROMA_VAULT_KEY_FILE_B64 }}
+      GROMA_VAULT_PASSWORD: ${{ secrets.GROMA_VAULT_PASSWORD }}
+      GROMA_VAULT_PASSWORD_FILE_B64: ${{ secrets.GROMA_VAULT_PASSWORD_FILE_B64 }}
+      BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
   rollback:
     if: github.event_name == 'workflow_dispatch'
     permissions:
@@ -78,3 +84,9 @@ jobs:
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
+      GROMA_VAULT_TOKEN: ${{ secrets.GROMA_VAULT_TOKEN }}
+      GROMA_VAULT_B64: ${{ secrets.GROMA_VAULT_B64 }}
+      GROMA_VAULT_KEY_FILE_B64: ${{ secrets.GROMA_VAULT_KEY_FILE_B64 }}
+      GROMA_VAULT_PASSWORD: ${{ secrets.GROMA_VAULT_PASSWORD }}
+      GROMA_VAULT_PASSWORD_FILE_B64: ${{ secrets.GROMA_VAULT_PASSWORD_FILE_B64 }}
+      BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
