@@ -1,0 +1,25 @@
+# Groma app workflow templates
+
+The CI workflows every Groma app gets. `groma new` writes them into a new app, and
+`groma workspace ci --apply` writes them into every app in the workspace's `apps.yaml`,
+so a change here reaches every app on the next run. The workspace names this folder:
+
+```yaml
+ci:
+  templates: Lamassau/DevOps/templates/groma-app@main
+```
+
+Each `NAME.yml` here becomes `.github/workflows/NAME.yml` in the app. A workflow file in
+an app that Groma wrote (it starts with `# Managed by Groma`) and that has no template
+here any more is removed, so deleting a template retires it everywhere. A file someone
+edited by hand (without that first line) is left alone unless `--force` is given.
+
+Groma fills in these placeholders for each app:
+
+| Placeholder | Becomes |
+|---|---|
+| `__GROMA_REF__` | The Groma commit the app pins by default: the running Groma's, when it is a release build. Otherwise it is empty and the GitHub variable `GROMA_REF` must be set. |
+| `__GROMA_DEV_TARGET__` | The app's dev host, `user@host`, from `apps.yaml` (`apps.<app>.environments.dev` → `hosts.<name>.ssh`) |
+| `__GROMA_APP__` | The app's name in `apps.yaml` |
+
+Every file must start with `# Managed by Groma`, so Groma can tell its files from hand-written ones.

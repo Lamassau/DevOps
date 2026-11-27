@@ -133,17 +133,14 @@ To go back, open the environment's workflow in the app's Actions tab (**Dev**, *
 | `reusable-groma-promote.yml` | Promotes the images one environment runs to another. A plan job writes the plan to the run summary; a deploy job waits for the target GitHub environment's reviewers, then deploys exactly those images, bound to the plan. A last job adds `image-tags` and the git tag to those images in GHCR. | The app's `deploy-staging.yml` (`rc-*` tags) and `deploy-production.yml` (`v*.*.*` tags) |
 | `reusable-groma-pr-version.yml` | Sets `VERSION` and `CHANGELOG.md` from the pull request title. | The app's `pr-version.yml` |
 
-`groma new` writes the callers when the workspace's `apps.yaml` names these workflows:
+Each app calls them from small workflow files whose templates are in [`templates/groma-app/`](templates/groma-app/README.md): `deploy-dev.yml`, `deploy-staging.yml`, `deploy-production.yml` and `pr-version.yml`. The workspace's `apps.yaml` points Groma at that folder:
 
 ```yaml
 ci:
-  deployWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@main
-  planWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@main
-  promoteWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@main
-  versionWorkflow: Lamassau/DevOps/.github/workflows/reusable-groma-pr-version.yml@main
+  templates: Lamassau/DevOps/templates/groma-app@main
 ```
 
-Examples are in `examples/caller-workflows/groma-*.yml`.
+`groma new` writes them into a new app, and `groma workspace ci --apply` writes them into every app in `apps.yaml` and commits them there (you push). **To change what every app runs, change a template here**, merge it, then run `groma workspace ci --apply`. Deleting a template removes that file from every app.
 
 **Inputs** (all take `groma-ref`, a full 40-character Groma commit, and `groma-repository`, default `Lamassau/groma`):
 - deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`; deploy also takes `require-branch`, `image-tags` and `rollback`;

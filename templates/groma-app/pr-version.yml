@@ -1,5 +1,6 @@
-# Managed by Groma: sets VERSION and CHANGELOG.md from the pull request title.
-# Change the pin with `groma repos apply`; the logic lives in the reusable workflow and Groma, not here.
+# Managed by Groma from Lamassau/DevOps templates/groma-app; `groma workspace ci --apply` rewrites it.
+# Change the template in Lamassau/DevOps, not this file.
+# Sets VERSION and CHANGELOG.md from the pull request title.
 name: PR version
 on:
   pull_request:
@@ -14,7 +15,7 @@ jobs:
   pr-version:
     uses: Lamassau/DevOps/.github/workflows/reusable-groma-pr-version.yml@main
     with:
-      groma-ref: REPLACE_WITH_REVIEWED_GROMA_SHA
+      groma-ref: __GROMA_REF__
       base-branch: develop
     secrets:
       BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
