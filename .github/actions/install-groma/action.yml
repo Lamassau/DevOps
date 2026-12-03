@@ -5,10 +5,10 @@ inputs:
     description: GitHub repository publishing Groma releases
     default: Lamassau/groma
   ref:
-    description: Exact released commit SHA, or latest for dev
+    description: Stable version or released commit SHA, or latest stable for dev
     required: true
   allow-latest:
-    description: Allow resolving the latest published dev snapshot
+    description: Allow resolving the latest published stable release
     default: 'false'
   checksum:
     description: Optional archive checksum from an earlier job

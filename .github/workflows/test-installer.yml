@@ -1,0 +1,16 @@
+name: Test stable Groma installer
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify stable release selection and archive validation
+        run: python3 -m unittest discover -s tests -v
+      - name: Check installer syntax
+        run: bash -n .github/actions/install-groma/install.sh

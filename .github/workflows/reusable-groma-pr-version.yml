@@ -3,13 +3,13 @@ name: Reusable PR version
 # pull request title, so the change merges once together with its code.
 # Apps call this from a small .github/workflows/pr-version.yml that `groma new`
 # and `groma repos apply` write (see Groma's docs/guides/pr-versioning.md).
-# Kept in Lamassau/DevOps. It builds the Groma toolkit from groma-repository at groma-ref
+# Kept in Lamassau/DevOps. It installs the stable Groma toolkit from groma-repository at groma-ref
 # and calls `groma internal-ci`; keep it in step with that command's inputs.
 on:
   workflow_call:
     inputs:
       groma-ref:
-        description: Reviewed 40-character Groma commit SHA; the toolkit is built from it
+        description: Stable Groma version or released commit SHA
         required: true
         type: string
       base-branch:
@@ -17,7 +17,7 @@ on:
         type: string
         default: develop
       groma-repository:
-        description: Repository the Groma toolkit is checked out from at groma-ref
+        description: Repository publishing stable Groma releases
         type: string
         default: Lamassau/groma
     secrets:
@@ -25,7 +25,7 @@ on:
         description: Token that can push to this repository's branches (contents write). A token from GITHUB_TOKEN would not start CI on the version commit.
         required: false
       GROMA_TOKEN:
-        description: Read-only token for the Groma repository (Contents read on Lamassau/groma), used to check out and build the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
+        description: Read-only token for the Groma repository (Contents read on Lamassau/groma), used to download the toolkit; the caller's GITHUB_TOKEN cannot read that private repository
         required: false
 permissions:
   contents: read
@@ -48,19 +48,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.ref }}
           token: ${{ secrets.BOT_TOKEN || github.token }}
           fetch-depth: 0
-      - uses: actions/checkout@v4
+      - uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
-          path: toolkit
           token: ${{ secrets.GROMA_TOKEN || secrets.BOT_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: toolkit/go.mod
-          cache-dependency-path: toolkit/go.sum
-      - run: make build
-        working-directory: toolkit
       - name: Check the title, set the version and push
         working-directory: app
         env:
@@ -105,19 +97,11 @@ jobs:
           path: app
           token: ${{ secrets.BOT_TOKEN || github.token }}
           fetch-depth: 0
-      - uses: actions/checkout@v4
+      - uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
-          path: toolkit
           token: ${{ secrets.GROMA_TOKEN || secrets.BOT_TOKEN || github.token }}
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: toolkit/go.mod
-          cache-dependency-path: toolkit/go.sum
-      - run: make build
-        working-directory: toolkit
       - name: Bring open pull requests up to date
         working-directory: app
         env:

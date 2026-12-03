@@ -2,10 +2,12 @@
 
 Central reusable GitHub Actions for Lamassau repositories.
 
-Release version: **0.1.0** (Git tag `v0.1.0`).
-Publish this tag on the commit containing these changes before adopting the pinned callers.
-The Groma workflows require published development revisions: stable Groma v1.1.0
-does not implement the current plan, promotion, and rollback CI contracts.
+Release version: **0.1.1** (Git tag `v0.1.1`).
+Groma deployment templates pin stable **v2.0.0**. The installer accepts stable
+version tags or commits belonging to published stable releases, verifies archive
+checksums and embedded revisions, and rejects prereleases. `latest` resolves a
+stable release and is permitted only for dev. Version 2.0.0 removes the old local
+development loop, Enki and app-ops jobs; review Groma's changelog before migration.
 
 ## What this repo provides
 
@@ -51,7 +53,7 @@ permissions:
   statuses: write
 jobs:
   preview:
-    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@v0.1.0
+    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@v0.1.1
     with:
       base_branch: develop
       release_script_path: .github/release/release.py
@@ -69,7 +71,7 @@ permissions:
   contents: read
 jobs:
   validate:
-    uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@v0.1.0
+    uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@v0.1.1
     with:
       commands: |
         pnpm generate:clients && pnpm build:services
@@ -152,12 +154,12 @@ Each app calls them from small workflow files whose templates are in [`templates
 
 ```yaml
 ci:
-  templates: Lamassau/DevOps/templates/groma-app@v0.1.0
+  templates: Lamassau/DevOps/templates/groma-app@v0.1.1
 ```
 
 `groma new` writes them into a new app, and `groma workspace ci --apply` writes them into every app in `apps.yaml` and commits them there (you push). **To change what every app runs, change a template here**, merge it, then run `groma workspace ci --apply`. Deleting a template removes that file from every app.
 
-**Inputs** (all take `groma-ref`, a published full 40-character Groma commit or `latest` for dev, and `groma-repository`, default `Lamassau/groma`):
+**Inputs** (all take `groma-ref`, a stable Groma tag or published stable commit, or `latest` stable for dev, and `groma-repository`, default `Lamassau/groma`):
 - deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`; deploy also takes `require-branch`, `image-tags`, `allow-risky` and `rollback`;
 - promote: `from`, `to`, `from-target`, `to-target`, `config-path`, `require-branch`, `image-tags`;
 - pr-version: `base-branch`.
@@ -168,7 +170,7 @@ ci:
 
 1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Pin caller workflow references to an approved full commit SHA; update pins in reviewed PRs.
 2. **Groma access:** public releases use the built-in token; private releases require `GROMA_TOKEN` with Contents: read on the Groma repository. For a private workspace, supply `IDEAS_SYNC_TOKEN` with Contents: read on that repository.
-3. **Groma version:** dev defaults to the latest published dev snapshot, optionally overridden by `GROMA_DEV_REF`. Staging and production require a published commit SHA, using `GROMA_STAGING_REF` / `GROMA_PRODUCTION_REF`, then `GROMA_REF`, then the generated default. Validation and deploy jobs use the same revision and archive checksum.
+3. **Groma version:** all templates default to stable `v2.0.0`, optionally overridden by environment-specific variables. Staging and production require a stable tag or published stable commit SHA, using `GROMA_STAGING_REF` / `GROMA_PRODUCTION_REF`, then `GROMA_REF`, then the generated default. Validation and deploy jobs use the same revision and archive checksum.
 4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
 5. **Tags:** protect the `dev-*`, `rc-*` and `v*.*.*` tag patterns (Settings → Rules → Rulesets → Tag targets) so only people allowed to deploy can push them.
 

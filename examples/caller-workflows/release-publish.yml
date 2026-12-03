@@ -20,7 +20,7 @@ concurrency:
 jobs:
   publish:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
-    uses: Lamassau/DevOps/.github/workflows/reusable-release-publish.yml@v0.1.0
+    uses: Lamassau/DevOps/.github/workflows/reusable-release-publish.yml@v0.1.1
     with:
       base_branch: develop
       release_script_path: .github/release/release.py

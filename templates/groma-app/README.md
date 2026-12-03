@@ -6,7 +6,7 @@ so a change here reaches every app on the next run. The workspace names this fol
 
 ```yaml
 ci:
-  templates: Lamassau/DevOps/templates/groma-app@v0.1.0
+  templates: Lamassau/DevOps/templates/groma-app@v0.1.1
 ```
 
 Each `NAME.yml` here becomes `.github/workflows/NAME.yml` in the app. A workflow file in
@@ -18,7 +18,6 @@ Groma fills in these placeholders for each app:
 
 | Placeholder | Becomes |
 |---|---|
-| `__GROMA_REF__` | The Groma commit the app pins by default: the running Groma's, when it is a release build. Otherwise it is empty and the GitHub variable `GROMA_REF` must be set. |
 | `__GROMA_DEV_TARGET__` | The app's dev host, `user@host`, from `apps.yaml` (`apps.<app>.environments.dev` → `hosts.<name>.ssh`) |
 | `__GROMA_APP__` | The app's name in `apps.yaml` |
 
@@ -33,10 +32,10 @@ deployment credentials from the caller's `dev` GitHub Environment.
 
 The current templates generate deployment callers. Existing app-specific PR and release checks can keep using their own workflows.
 
-Dev defaults to the latest published Groma snapshot. Set the repository variable
-`GROMA_DEV_REF` to a released commit if a dev pin is needed. Staging and production
-use the generated commit pin, with `GROMA_STAGING_REF` or `GROMA_PRODUCTION_REF`
-overrides (or the common `GROMA_REF`). Every deployment validates its release
+All environments default to stable Groma `v2.0.0`. `GROMA_DEV_REF`,
+`GROMA_STAGING_REF`, `GROMA_PRODUCTION_REF` or the common `GROMA_REF`
+can select another published stable release. Development snapshots are rejected.
+Every deployment validates its release
 checksum, and multi-job deployments preserve that checksum across the run.
 Public Groma downloads use GitHub's built-in token. Private Groma downloads use
 the optional read-only repository secret `GROMA_TOKEN`.

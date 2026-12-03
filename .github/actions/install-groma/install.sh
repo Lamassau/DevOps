@@ -9,21 +9,38 @@ case "$(uname -m)" in
 esac
 archive="groma-linux-$arch.tar.gz"
 ref="$GROMA_REF"
+# Resolve only published stable releases. Revision inputs remain supported so
+# validation and deployment jobs install exactly the same reviewed artifact.
 if [[ "$ref" == latest ]]; then
   if [[ "$ALLOW_LATEST" != true ]]; then
-    echo "::error::This environment requires an exact released Groma revision"
+    echo "::error::This environment requires an exact stable Groma release"
     exit 1
   fi
-  tag=$(gh api --paginate "repos/$GROMA_REPOSITORY/releases?per_page=100" |
-    jq -rs --arg archive "$archive" '[.[][] | select(.draft == false and .published_at != null and (.tag_name | test("^dev-[a-f0-9]{40}$"))) | select(any(.assets[]; .name=="SHA256SUMS") and any(.assets[]; .name==$archive))] | sort_by(.published_at) | last | .tag_name // empty')
-  ref="${tag#dev-}"
-fi
-if [[ ! "$ref" =~ ^[a-f0-9]{40}$ ]]; then
-  echo "::error::Groma ref must be a published 40-character revision (or latest in dev)"
+  tag=$(gh api "repos/$GROMA_REPOSITORY/releases/latest" --jq '.tag_name')
+elif [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  tag="$ref"
+elif [[ "$ref" =~ ^[a-f0-9]{40}$ ]]; then
+  tag=""
+  tags=$(gh api --paginate "repos/$GROMA_REPOSITORY/releases?per_page=100" |
+    jq -rs '.[ ][] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))')
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    candidate_ref=$(gh api "repos/$GROMA_REPOSITORY/commits/$candidate" --jq '.sha')
+    if [[ "$candidate_ref" == "$ref" ]]; then tag="$candidate"; break; fi
+  done <<< "$tags"
+else
+  echo "::error::Groma ref must be a stable version or released commit (or latest in dev)"
   exit 1
 fi
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "::error::No stable Groma release exists for $ref"
+  exit 1
+fi
+gh api "repos/$GROMA_REPOSITORY/releases/tags/$tag" |
+  jq -e --arg tag "$tag" '.draft == false and .prerelease == false and .tag_name == $tag' >/dev/null
+ref=$(gh api "repos/$GROMA_REPOSITORY/commits/$tag" --jq '.sha')
+[[ "$ref" =~ ^[a-f0-9]{40}$ ]]
 
-tag="dev-$ref"
 tmp=$(mktemp -d "$RUNNER_TEMP/groma-release.XXXXXX")
 trap 'unlink "$tmp/SHA256SUMS" 2>/dev/null || true; unlink "$tmp/$archive" 2>/dev/null || true; rmdir "$tmp" 2>/dev/null || true' EXIT
 gh release download "$tag" --repo "$GROMA_REPOSITORY" --pattern SHA256SUMS --pattern "$archive" --dir "$tmp"
@@ -50,6 +67,7 @@ with tarfile.open(sys.argv[1], "r:gz") as archive:
     os.chmod(sys.argv[2], 0o700)
 PY
 binary="$GITHUB_WORKSPACE/toolkit/bin/groma"
-[[ "$("$binary" version)" == "dev-$ref" ]]
+[[ "$("$binary" version)" == "${tag#v}" ]]
+[[ "$("$binary" --revision)" == "$ref" ]]
 printf 'revision=%s\nchecksum=%s\n' "$ref" "$checksum" >> "$GITHUB_OUTPUT"
 printf 'Installed Groma %s\n' "$ref"

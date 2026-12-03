@@ -30,7 +30,7 @@ on:
         type: string
         default: Lamassau/groma
       groma-ref:
-        description: Released 40-character Groma commit SHA, or latest for dev
+        description: Stable Groma version or released commit SHA, or latest stable for dev
         required: true
         type: string
       config-path:
@@ -83,7 +83,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.0
+        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -182,7 +182,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.0
+        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.plan.outputs.toolkit_ref }}

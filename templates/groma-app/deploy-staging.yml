@@ -22,13 +22,13 @@ jobs:
       contents: read
       actions: read
       packages: write
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@v0.1.0
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@v0.1.1
     with:
       from: dev
       to: staging
       from-target: "${{ vars.GROMA_DEV_TARGET || '__GROMA_DEV_TARGET__' }}"
       to-target: "${{ vars.GROMA_STAGING_TARGET }}"
-      groma-ref: "${{ vars.GROMA_STAGING_REF || vars.GROMA_REF || '__GROMA_REF__' }}"
+      groma-ref: "${{ vars.GROMA_STAGING_REF || vars.GROMA_REF || 'v2.0.0' }}"
       config-path: groma.yaml
       require-branch: main
       image-tags: staging
@@ -42,12 +42,12 @@ jobs:
       contents: read
       actions: read
       packages: write # required by the reusable workflow build job, which rollback skips
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.0
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.1
     with:
       environment: staging
       overlay: staging
       expected-target: "${{ vars.GROMA_STAGING_TARGET }}"
-      groma-ref: "${{ vars.GROMA_STAGING_REF || vars.GROMA_REF || '__GROMA_REF__' }}"
+      groma-ref: "${{ vars.GROMA_STAGING_REF || vars.GROMA_REF || 'v2.0.0' }}"
       config-path: groma.yaml
       rollback: true
     secrets:
