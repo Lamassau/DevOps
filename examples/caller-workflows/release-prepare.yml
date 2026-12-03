@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    uses: Lamassau/DevOps/.github/workflows/reusable-release-prepare.yml@main
+    uses: Lamassau/DevOps/.github/workflows/reusable-release-prepare.yml@v0.1.0
     with:
       release_script_path: .github/release/release.py
       base_branch: develop

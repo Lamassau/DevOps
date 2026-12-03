@@ -117,7 +117,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@main
+        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.0
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -326,7 +326,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@main
+        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.0
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.validate.outputs.toolkit_ref }}
@@ -459,7 +459,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@main
+        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.0
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}

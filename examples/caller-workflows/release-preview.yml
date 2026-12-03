@@ -16,7 +16,7 @@ permissions:
   statuses: write
 jobs:
   preview:
-    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@main
+    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@v0.1.0
     with:
       base_branch: develop
       release_script_path: .github/release/release.py

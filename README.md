@@ -2,6 +2,11 @@
 
 Central reusable GitHub Actions for Lamassau repositories.
 
+Release version: **0.1.0** (Git tag `v0.1.0`).
+Publish this tag on the commit containing these changes before adopting the pinned callers.
+The Groma workflows require published development revisions: stable Groma v1.1.0
+does not implement the current plan, promotion, and rollback CI contracts.
+
 ## What this repo provides
 
 - Parameterized reusable workflows (`workflow_call`) for:
@@ -46,7 +51,7 @@ permissions:
   statuses: write
 jobs:
   preview:
-    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@main
+    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@v0.1.0
     with:
       base_branch: develop
       release_script_path: .github/release/release.py
@@ -64,7 +69,7 @@ permissions:
   contents: read
 jobs:
   validate:
-    uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@main
+    uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@v0.1.0
     with:
       commands: |
         pnpm generate:clients && pnpm build:services
@@ -147,7 +152,7 @@ Each app calls them from small workflow files whose templates are in [`templates
 
 ```yaml
 ci:
-  templates: Lamassau/DevOps/templates/groma-app@main
+  templates: Lamassau/DevOps/templates/groma-app@v0.1.0
 ```
 
 `groma new` writes them into a new app, and `groma workspace ci --apply` writes them into every app in `apps.yaml` and commits them there (you push). **To change what every app runs, change a template here**, merge it, then run `groma workspace ci --apply`. Deleting a template removes that file from every app.

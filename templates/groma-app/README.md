@@ -6,7 +6,7 @@ so a change here reaches every app on the next run. The workspace names this fol
 
 ```yaml
 ci:
-  templates: Lamassau/DevOps/templates/groma-app@main
+  templates: Lamassau/DevOps/templates/groma-app@v0.1.0
 ```
 
 Each `NAME.yml` here becomes `.github/workflows/NAME.yml` in the app. A workflow file in

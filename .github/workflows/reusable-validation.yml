@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: Lamassau/DevOps/.github/actions/setup-node-pnpm@main
+      - uses: Lamassau/DevOps/.github/actions/setup-node-pnpm@v0.1.0
       - name: Run validation commands
         shell: bash
         run: |

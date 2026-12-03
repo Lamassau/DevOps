@@ -18,7 +18,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@main
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@v0.1.0
     with:
       environment: dev
       overlay: dev
@@ -39,7 +39,7 @@ jobs:
       contents: read
       actions: read
       packages: write
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@main
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.0
     with:
       environment: dev
       overlay: dev
@@ -69,7 +69,7 @@ jobs:
       contents: read
       actions: read
       packages: write # required by the reusable workflow build job, which rollback skips
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@main
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.0
     with:
       environment: dev
       overlay: dev
