@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ "$GROMA_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  aarch64) arch=arm64 ;;
+  *) echo "::error::Unsupported Groma runner architecture"; exit 1 ;;
+esac
+archive="groma-linux-$arch.tar.gz"
+ref="$GROMA_REF"
+# Resolve only published stable releases. Revision inputs remain supported so
+# validation and deployment jobs install exactly the same reviewed artifact.
+if [[ "$ref" == latest ]]; then
+  if [[ "$ALLOW_LATEST" != true ]]; then
+    echo "::error::This environment requires an exact stable Groma release"
+    exit 1
+  fi
+  tag=$(gh api "repos/$GROMA_REPOSITORY/releases/latest" --jq '.tag_name')
+elif [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  tag="$ref"
+elif [[ "$ref" =~ ^[a-f0-9]{40}$ ]]; then
+  tag=""
+  tags=$(gh api --paginate "repos/$GROMA_REPOSITORY/releases?per_page=100" |
+    jq -rs '.[ ][] | select(.draft == false and .prerelease == false) | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))')
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    candidate_ref=$(gh api "repos/$GROMA_REPOSITORY/commits/$candidate" --jq '.sha')
+    if [[ "$candidate_ref" == "$ref" ]]; then tag="$candidate"; break; fi
+  done <<< "$tags"
+else
+  echo "::error::Groma ref must be a stable version or released commit (or latest in dev)"
+  exit 1
+fi
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "::error::No stable Groma release exists for $ref"
+  exit 1
+fi
+gh api "repos/$GROMA_REPOSITORY/releases/tags/$tag" |
+  jq -e --arg tag "$tag" '.draft == false and .prerelease == false and .tag_name == $tag' >/dev/null
+ref=$(gh api "repos/$GROMA_REPOSITORY/commits/$tag" --jq '.sha')
+[[ "$ref" =~ ^[a-f0-9]{40}$ ]]
+
+tmp=$(mktemp -d "$RUNNER_TEMP/groma-release.XXXXXX")
+trap 'unlink "$tmp/SHA256SUMS" 2>/dev/null || true; unlink "$tmp/$archive" 2>/dev/null || true; rmdir "$tmp" 2>/dev/null || true' EXIT
+gh release download "$tag" --repo "$GROMA_REPOSITORY" --pattern SHA256SUMS --pattern "$archive" --dir "$tmp"
+checksum=$(awk -v name="$archive" 'NF==2 && ($2==name || $2=="*"name) {print $1}' "$tmp/SHA256SUMS")
+[[ "$checksum" =~ ^[a-f0-9]{64}$ ]]
+if [[ -n "$EXPECTED_CHECKSUM" && "$checksum" != "$EXPECTED_CHECKSUM" ]]; then
+  echo "::error::Groma archive changed since validation"
+  exit 1
+fi
+printf '%s  %s\n' "$checksum" "$tmp/$archive" | sha256sum -c -
+mkdir -p "$GITHUB_WORKSPACE/toolkit/bin"
+# Extract only the regular executable, never archive paths or links.
+python3 - "$tmp/$archive" "$GITHUB_WORKSPACE/toolkit/bin/groma" <<'PY'
+import os
+import shutil
+import sys
+import tarfile
+with tarfile.open(sys.argv[1], "r:gz") as archive:
+    matches = [entry for entry in archive if entry.name in ("groma", "./groma")]
+    if len(matches) != 1 or not matches[0].isfile() or not 0 < matches[0].size <= 256 * 1024 * 1024:
+        raise SystemExit("Invalid Groma release binary")
+    with archive.extractfile(matches[0]) as source, open(sys.argv[2], "xb") as target:
+        shutil.copyfileobj(source, target)
+    os.chmod(sys.argv[2], 0o700)
+PY
+binary="$GITHUB_WORKSPACE/toolkit/bin/groma"
+[[ "$("$binary" version)" == "${tag#v}" ]]
+[[ "$("$binary" --revision)" == "$ref" ]]
+printf 'revision=%s\nchecksum=%s\n' "$ref" "$checksum" >> "$GITHUB_OUTPUT"
+printf 'Installed Groma %s\n' "$ref"

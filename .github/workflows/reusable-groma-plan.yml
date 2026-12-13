@@ -1,0 +1,150 @@
+name: Reusable Groma plan
+# Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
+# and calls `groma internal-ci`; keep it in step with that command's inputs.
+# Shows on a pull request what deploying its branch would change on an
+# environment: the same plan `groma plan --env ENV` prints, posted as one
+# comment that is updated on every push. It reads the target and changes nothing.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Environment to plan against, such as dev
+        required: true
+        type: string
+      expected-target:
+        description: Exact user@host (Compose) or Kubernetes context matching the effective Groma config
+        required: true
+        type: string
+      groma-repository:
+        description: Repository publishing Groma releases
+        type: string
+        default: Lamassau/groma
+      groma-ref:
+        description: Stable Groma version or released commit SHA, or latest stable for dev
+        required: true
+        type: string
+      config-path:
+        type: string
+        default: groma.yaml
+      overlay:
+        description: Optional environments/NAME.yaml overlay
+        type: string
+        default: ''
+      workspace-repository:
+        description: Optional private workspace. When present, check the build contract without opening SSH from a pull request.
+        type: string
+        default: ''
+      workspace-ref:
+        description: Private workspace branch or reviewed commit
+        type: string
+        default: main
+      build:
+        description: The deploy on merge builds images (deploy.yml build true); the comment then lists the services it rebuilds
+        type: boolean
+        default: false
+      services:
+        description: Optional JSON build definitions, as passed to deploy.yml
+        type: string
+        default: ''
+    secrets:
+      GROMA_TOKEN:
+        description: Optional read-only token for a private Groma repository; public releases use the caller token
+        required: false
+      IDEAS_SYNC_TOKEN:
+        description: Read-only access to the private workspace repository
+        required: false
+      SSH_PRIVATE_KEY:
+        required: false
+      SSH_KNOWN_HOSTS:
+        required: false
+      KUBECONFIG:
+        description: Kubeconfig for target kubernetes; its context must match expected-target
+        required: false
+permissions:
+  contents: read
+jobs:
+  plan:
+    # Secrets are not given to pull requests from forks, and their code must not reach the target.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - name: Install verified Groma binary
+        id: groma
+        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ inputs.groma-ref }}
+          allow-latest: ${{ inputs.environment == 'dev' }}
+          token: ${{ secrets.GROMA_TOKEN || github.token }}
+      - name: Check out the private workspace for contract validation
+        if: inputs.workspace-repository != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.workspace-repository }}
+          ref: ${{ inputs.workspace-ref }}
+          path: workspace
+          token: ${{ secrets.IDEAS_SYNC_TOKEN }}
+          persist-credentials: false
+      - name: List the files the pull request changes
+        if: inputs.build && inputs.workspace-repository == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --jq '.[].filename' > "$RUNNER_TEMP/groma-changed-files"
+      - name: Plan against the target
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
+          if [[ -n "$GROMA_PIPELINE_WORKSPACE" ]]; then
+            toolkit/bin/groma internal-ci contract > "$RUNNER_TEMP/groma-plan.json"
+            {
+              printf '### Groma deployment contract\n\n'
+              printf 'The target, overlays and build definitions passed validation. No SSH session was opened.\n'
+            } > "$RUNNER_TEMP/groma-plan.md"
+          else
+            toolkit/bin/groma internal-ci plan > "$RUNNER_TEMP/groma-plan.json"
+          fi
+        env:
+          APP_ROOT: ${{ github.workspace }}/app
+          GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
+          GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
+          GROMA_INPUT: ${{ toJSON(inputs) }}
+          GROMA_PLAN_MARKDOWN: ${{ runner.temp }}/groma-plan.md
+          GROMA_CHANGED_FILES: ${{ inputs.build && format('{0}/groma-changed-files', runner.temp) || '' }}
+          GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
+      - name: Post the plan on the pull request
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # One comment per environment, found again by this marker and updated in place.
+          marker="<!-- groma-plan:${ENVIRONMENT} -->"
+          if [ "$PLAN_OUTCOME" = success ] && [ -s "$RUNNER_TEMP/groma-plan.md" ]; then
+            plan="$(cat "$RUNNER_TEMP/groma-plan.md")"
+          else
+            plan="### Groma plan for \`${ENVIRONMENT}\`: failed"$'\n\n'"See the [workflow run](${RUN_URL}) for the error."
+          fi
+          body="${marker}"$'\n'"${plan}"
+          existing="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"${marker}\"))) | .id" | head -n 1)"
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" -f body="$body" >/dev/null
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -f body="$body" >/dev/null
+          fi

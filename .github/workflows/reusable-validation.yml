@@ -1,0 +1,21 @@
+name: Reusable additional validation
+
+on:
+  workflow_call:
+    inputs:
+      commands:
+        required: true
+        type: string
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Lamassau/DevOps/.github/actions/setup-node-pnpm@v0.1.1
+      - name: Run validation commands
+        shell: bash
+        run: |
+          set -euo pipefail
+          ${{ inputs.commands }}

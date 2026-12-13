@@ -1,0 +1,21 @@
+name: Prepare release PR
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  statuses: write
+concurrency:
+  group: release-prepare
+  cancel-in-progress: false
+jobs:
+  prepare:
+    uses: Lamassau/DevOps/.github/workflows/reusable-release-prepare.yml@v0.1.1
+    with:
+      release_script_path: .github/release/release.py
+      base_branch: develop
+      version_file: VERSION
+      changelog_file: CHANGELOG.md

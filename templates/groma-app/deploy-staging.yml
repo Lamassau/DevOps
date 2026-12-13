@@ -1,0 +1,56 @@
+# Managed by Groma from Lamassau/DevOps templates/groma-app; `groma workspace ci --apply` rewrites it.
+# Change the template in Lamassau/DevOps, not this file.
+# A rc-* tag on a main commit promotes what dev runs to staging,
+# with no rebuild, and adds the git tag and "staging" to those images in GHCR.
+# Run workflow by hand rolls staging back to the release it ran before (never database contents).
+# Before the first run:
+#   - add config/staging.yaml for the environment;
+#   - set the GitHub variables GROMA_STAGING_TARGET and GROMA_PRODUCTION_TARGET (user@host or kube context);
+#   - create the GitHub environment staging (production must have required reviewers: they approve each deploy).
+# GROMA_DEV_TARGET and GROMA_REF work as in deploy-dev.yml.
+name: Staging
+on:
+  push:
+    tags: ['rc-*']
+  workflow_dispatch: # Run workflow by hand = roll staging back to its previous release
+permissions:
+  contents: read
+jobs:
+  promote:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@v0.1.1
+    with:
+      from: dev
+      to: staging
+      from-target: "${{ vars.GROMA_DEV_TARGET || '__GROMA_DEV_TARGET__' }}"
+      to-target: "${{ vars.GROMA_STAGING_TARGET }}"
+      groma-ref: "${{ vars.GROMA_STAGING_REF || vars.GROMA_REF || 'v2.0.0' }}"
+      config-path: groma.yaml
+      require-branch: main
+      image-tags: staging
+    secrets:
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
+  rollback:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      actions: read
+      packages: write # required by the reusable workflow build job, which rollback skips
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.1
+    with:
+      environment: staging
+      overlay: staging
+      expected-target: "${{ vars.GROMA_STAGING_TARGET }}"
+      groma-ref: "${{ vars.GROMA_STAGING_REF || vars.GROMA_REF || 'v2.0.0' }}"
+      config-path: groma.yaml
+      rollback: true
+    secrets:
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}

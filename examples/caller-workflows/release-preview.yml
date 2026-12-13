@@ -1,0 +1,25 @@
+name: PR release preview
+on:
+  pull_request_target:
+    branches: [develop]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open PR number
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  statuses: write
+jobs:
+  preview:
+    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@v0.1.1
+    with:
+      base_branch: develop
+      release_script_path: .github/release/release.py
+      version_file: VERSION
+      changelog_file: CHANGELOG.md
+      pr_number: ${{ inputs.pr || '' }}

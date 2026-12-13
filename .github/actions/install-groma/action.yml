@@ -1,0 +1,37 @@
+name: Install verified Groma release
+description: Download a checksummed native Groma binary and verify its revision
+inputs:
+  repository:
+    description: GitHub repository publishing Groma releases
+    default: Lamassau/groma
+  ref:
+    description: Stable version or released commit SHA, or latest stable for dev
+    required: true
+  allow-latest:
+    description: Allow resolving the latest published stable release
+    default: 'false'
+  checksum:
+    description: Optional archive checksum from an earlier job
+    default: ''
+  token:
+    description: GitHub API token (the caller's token works for public releases)
+    required: true
+outputs:
+  revision:
+    description: Exact source revision installed
+    value: ${{ steps.install.outputs.revision }}
+  checksum:
+    description: Verified archive SHA-256
+    value: ${{ steps.install.outputs.checksum }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GROMA_REPOSITORY: ${{ inputs.repository }}
+        GROMA_REF: ${{ inputs.ref }}
+        ALLOW_LATEST: ${{ inputs.allow-latest }}
+        EXPECTED_CHECKSUM: ${{ inputs.checksum }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"

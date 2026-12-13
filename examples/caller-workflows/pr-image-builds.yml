@@ -1,0 +1,35 @@
+name: PR image builds
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - VERSION
+      - CHANGELOG.md
+      - .github/release/ledger.json
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open PR number
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: pr-build-${{ github.event.pull_request.number || inputs.pr || github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    uses: Lamassau/DevOps/.github/workflows/reusable-pr-image-builds.yml@v0.1.1
+    with:
+      base_branch: develop
+      release_script_path: .github/release/release.py
+      pr_number: ${{ inputs.pr || '' }}
+      matrix_json: >-
+        [{"image":"earndeal_web","context":".","dockerfile":"frontends/earndeal_web/Dockerfile","target":"runner","build_args":""},
+         {"image":"identity_service","context":".","dockerfile":"deploy/images/service.Dockerfile","target":"runner","build_args":"SERVICE=identity"},
+         {"image":"family_service","context":".","dockerfile":"deploy/images/service.Dockerfile","target":"runner","build_args":"SERVICE=family"},
+         {"image":"rewards_service","context":".","dockerfile":"deploy/images/service.Dockerfile","target":"runner","build_args":"SERVICE=rewards"},
+         {"image":"activities_service","context":".","dockerfile":"deploy/images/service.Dockerfile","target":"runner","build_args":"SERVICE=activities"},
+         {"image":"ai_service","context":".","dockerfile":"deploy/images/service.Dockerfile","target":"runner","build_args":"SERVICE=ai"}]

@@ -1,0 +1,246 @@
+name: Reusable Groma promote
+# Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
+# and calls `groma internal-ci`; keep it in step with that command's inputs.
+# Promotes what one environment runs to the next: the plan job reads the images
+# the source runs (its image lock, or its active release) and plans the target
+# with them; the deploy job waits for the target environment's required
+# reviewers, then deploys exactly those images, bound to that plan's revision,
+# and adds image-tags and the git tag that started the run to them in GHCR.
+on:
+  workflow_call:
+    inputs:
+      from:
+        description: Environment whose images are promoted, such as dev
+        required: true
+        type: string
+      to:
+        description: Environment to deploy them to, such as staging; its GitHub environment's reviewers approve
+        required: true
+        type: string
+      from-target:
+        description: Exact user@host (Compose) or Kubernetes context of the source environment
+        required: true
+        type: string
+      to-target:
+        description: Exact user@host (Compose) or Kubernetes context of the target environment
+        required: true
+        type: string
+      groma-repository:
+        description: Repository publishing Groma releases
+        type: string
+        default: Lamassau/groma
+      groma-ref:
+        description: Stable Groma version or released commit SHA, or latest stable for dev
+        required: true
+        type: string
+      config-path:
+        type: string
+        default: groma.yaml
+      require-branch:
+        description: Optional branch, such as main, that the tagged commit and the promoted images' source commits must be on
+        type: string
+        default: ''
+      image-tags:
+        description: Optional GHCR tags to add to the promoted images after the deploy, space-separated (such as staging); a git tag that triggered the run is added too
+        type: string
+        default: ''
+    secrets:
+      GROMA_TOKEN:
+        description: Optional read-only token for a private Groma repository; public releases use the caller token
+        required: false
+      SSH_PRIVATE_KEY:
+        description: Deploy key; when the source is a Compose host, it must reach the source host too
+        required: false
+      SSH_KNOWN_HOSTS:
+        required: false
+      KUBECONFIG:
+        description: Kubeconfig for a Kubernetes target; its context must match to-target
+        required: false
+permissions:
+  contents: read
+concurrency:
+  # The same group as deploy.yml, so a promotion and a deploy of one environment never overlap.
+  group: groma-${{ github.repository }}-${{ inputs.to-target }}-${{ inputs.to }}-${{ inputs.config-path }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      toolkit_ref: ${{ steps.groma.outputs.revision }}
+      toolkit_checksum: ${{ steps.groma.outputs.checksum }}
+      images: ${{ steps.plan.outputs.images }}
+      revision: ${{ steps.plan.outputs.revision }}
+      changed: ${{ steps.plan.outputs.changed }}
+      risky: ${{ steps.plan.outputs.risky }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - name: Install verified Groma binary
+        id: groma
+        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ inputs.groma-ref }}
+          allow-latest: false
+          token: ${{ secrets.GROMA_TOKEN || github.token }}
+      - name: Require the tagged commit on the release branch
+        if: inputs.require-branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.require-branch }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]
+          # "behind" or "identical": the commit is already part of the branch.
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BRANCH...$SHA" --jq .status)"
+          if [[ "$status" != identical && "$status" != behind ]]; then
+            echo "::error::$GITHUB_REF_NAME ($SHA) is not on $BRANCH; tag a commit on $BRANCH"; exit 1
+          fi
+      - name: Read the source images and plan the target
+        id: plan
+        run: |
+          export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
+          toolkit/bin/groma internal-ci promote > "$RUNNER_TEMP/groma-promote.json"
+        env:
+          APP_ROOT: ${{ github.workspace }}/app
+          GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
+          GROMA_INPUT: ${{ toJSON(inputs) }}
+          GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
+      - uses: docker/login-action@v3
+        if: inputs.require-branch != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Require the promoted images to be built from the release branch
+        if: inputs.require-branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.require-branch }}
+          IMAGES: ${{ steps.plan.outputs.images }}
+        run: |
+          set -euo pipefail
+          # Only this repository's GHCR images carry the revision label the deploy workflow sets.
+          own="ghcr.io/${GITHUB_REPOSITORY,,}-"
+          while IFS= read -r image; do
+            [[ "$image" == "$own"* ]] || continue
+            revision="$(docker buildx imagetools inspect "$image" --format '{{json .Image}}' |
+              jq -r 'if has("config") then .config.Labels else ([.[]][0].config.Labels) end | .["org.opencontainers.image.revision"] // empty')"
+            if [[ ! "$revision" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::$image has no source revision label; deploy the source environment again from CI first"; exit 1
+            fi
+            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BRANCH...$revision" --jq .status)"
+            if [[ "$status" != identical && "$status" != behind ]]; then
+              echo "::error::$image was built from $revision, which is not on $BRANCH; merge it first"; exit 1
+            fi
+          done < <(printf '%s' "$IMAGES" | jq -r '.[]')
+  approve:
+    # A plan that removes a service or changes storage waits for a reviewer.
+    # Production needs no extra step: every production deploy already waits for
+    # its environment's reviewers, who see the risky plan in the plan job's summary.
+    needs: plan
+    if: needs.plan.outputs.risky == 'true' && inputs.to != 'production' && inputs.to != 'prod'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.to }}-approval
+    permissions:
+      contents: read
+    steps:
+      - name: Require reviewers on the approval environment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVAL_ENVIRONMENT: ${{ inputs.to }}-approval
+        run: |
+          # GitHub creates an unknown environment without reviewers, which would approve nothing.
+          if ! gh api "repos/$GITHUB_REPOSITORY/environments/$APPROVAL_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null; then
+            echo "::error::This plan removes a service or changes storage. Give the GitHub environment $APPROVAL_ENVIRONMENT required reviewers, then run again."; exit 1
+          fi
+  deploy:
+    needs: [plan, approve]
+    # After the reviewer approved a risky plan, or straight away for any other plan.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' && (needs.approve.result == 'success' || needs.approve.result == 'skipped' && (needs.plan.outputs.risky != 'true' || inputs.to == 'production' || inputs.to == 'prod')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Required reviewers on this GitHub environment approve the plan shown in the plan job's summary.
+    environment: ${{ inputs.to }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - name: Install verified Groma binary
+        id: groma
+        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        with:
+          repository: ${{ inputs.groma-repository }}
+          ref: ${{ needs.plan.outputs.toolkit_ref }}
+          allow-latest: false
+          token: ${{ secrets.GROMA_TOKEN || github.token }}
+          checksum: ${{ needs.plan.outputs.toolkit_checksum }}
+      - name: Recheck production approval policy
+        if: inputs.to == 'production' || inputs.to == 'prod'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOYMENT_ENVIRONMENT: ${{ inputs.to }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
+      - name: Deploy the approved images and verify public endpoints
+        run: |
+          export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
+          toolkit/bin/groma internal-ci deploy
+        env:
+          APP_ROOT: ${{ github.workspace }}/app
+          GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
+          GROMA_INPUT: ${{ toJSON(inputs) }}
+          GROMA_IMAGES: ${{ needs.plan.outputs.images }}
+          GROMA_PLAN_REVISION: ${{ needs.plan.outputs.revision }}
+          # Reached only after approval (see the approve job, and production's own reviewers).
+          GROMA_APPROVED_RISKY: ${{ needs.plan.outputs.risky }}
+          GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
+  tag:
+    needs: [plan, deploy]
+    # After the deploy, or straight after the plan when the target already runs these images.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped' && needs.plan.outputs.changed != 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the promoted images in GHCR
+        env:
+          IMAGES: ${{ needs.plan.outputs.images }}
+          EXTRA_TAGS: ${{ inputs.image-tags }}
+        run: |
+          set -euo pipefail
+          read -ra tags <<< "$EXTRA_TAGS"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tags+=("$GITHUB_REF_NAME"); fi
+          [[ ${#tags[@]} -gt 0 ]] || exit 0
+          own="ghcr.io/${GITHUB_REPOSITORY,,}-"
+          while IFS= read -r image; do
+            [[ "$image" == "$own"* ]] || continue # only this repository's packages can be tagged
+            repository="${image%@*}"
+            for tag in "${tags[@]}"; do
+              [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "::error::invalid image tag $tag"; exit 1; }
+              docker buildx imagetools create --tag "$repository:$tag" "$image"
+            done
+          done < <(printf '%s' "$IMAGES" | jq -r '.[]')

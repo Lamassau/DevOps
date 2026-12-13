@@ -1,0 +1,51 @@
+name: Reusable release prepare
+
+on:
+  workflow_call:
+    inputs:
+      release_script_path:
+        required: false
+        type: string
+        default: .github/release/release.py
+      base_branch:
+        required: false
+        type: string
+        default: develop
+      version_file:
+        required: false
+        type: string
+        default: VERSION
+      changelog_file:
+        required: false
+        type: string
+        default: CHANGELOG.md
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+  statuses: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.base_branch }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/release/
+            /${{ inputs.version_file }}
+            /${{ inputs.changelog_file }}
+      - name: Generate or refresh release PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ${{ inputs.release_script_path }} maintain

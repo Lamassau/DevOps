@@ -1,0 +1,55 @@
+name: Reusable release preview
+
+on:
+  workflow_call:
+    inputs:
+      base_branch:
+        required: false
+        type: string
+        default: develop
+      release_script_path:
+        required: false
+        type: string
+        default: .github/release/release.py
+      version_file:
+        required: false
+        type: string
+        default: VERSION
+      changelog_file:
+        required: false
+        type: string
+        default: CHANGELOG.md
+      pr_number:
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  statuses: write
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.base_branch }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/release/
+            /${{ inputs.version_file }}
+            /${{ inputs.changelog_file }}
+      - name: Fetch PR head for metadata validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number != '' && inputs.pr_number || github.event.pull_request.number }}
+        run: git fetch origin "refs/pull/$PR_NUMBER/head"
+      - name: Preview version and complete PR changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number != '' && inputs.pr_number || github.event.pull_request.number }}
+        run: python3 "${{ inputs.release_script_path }}" preview --pr "$PR_NUMBER"
