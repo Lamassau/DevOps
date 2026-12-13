@@ -61,26 +61,45 @@ jobs:
       changelog_file: CHANGELOG.md
 ```
 
-Manual validation wrapper example:
+Additional validation example. The commands are the application's own; it runs
+on pull requests into `develop` so the suite actually gates a merge, and stays
+dispatchable for a manual re-run:
 
 ```yaml
-name: Additional validation (manual)
+name: Additional validation
 on:
+  pull_request:
+    branches:
+      - develop
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+    paths-ignore:
+      - VERSION
+      - CHANGELOG.md
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: validate-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   validate:
     uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@v0.1.1
     with:
       commands: |
-        pnpm generate:clients && pnpm build:services
-        pnpm --dir frontends/earndeal_web typecheck
-        pnpm --dir frontends/earndeal_web lint
-        pnpm test:services
-        pnpm --dir frontends/earndeal_web build
-        bash .groma/app-ops/src/test-services.sh
+        pnpm install --frozen-lockfile
+        pnpm lint
+        pnpm typecheck
+        pnpm test
+        pnpm build
 ```
+
+`commands` runs as a single `set -euo pipefail` shell, so the first failing
+command stops the ones after it. Order them cheapest and most diagnostic first,
+or split them across several callers if every check should report independently.
 
 ## Application migration notes
 
