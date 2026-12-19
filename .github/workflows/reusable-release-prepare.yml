@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   prepare:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, agawam-build]
     timeout-minutes: 20
     permissions:
       contents: write

@@ -66,7 +66,7 @@ jobs:
   plan:
     # Secrets are not given to pull requests from forks, and their code must not reach the target.
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, agawam-build]
     timeout-minutes: 10
     permissions:
       contents: read

@@ -36,7 +36,7 @@ permissions:
 jobs:
   plan:
     name: Build plan
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, agawam-build]
     outputs:
       build: ${{ steps.plan.outputs.build }}
       pr: ${{ steps.plan.outputs.pr }}
@@ -78,7 +78,7 @@ jobs:
     if: needs.plan.outputs.build == 'true'
     needs:
       - plan
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","linux","x64","agawam-build"]') }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -98,32 +98,39 @@ jobs:
         with:
           fetch-depth: 1
           ref: ${{ inputs.pr_number != '' && format('refs/pull/{0}/merge', inputs.pr_number) || github.ref }}
-      - uses: docker/setup-buildx-action@v4
-      - name: Build image
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.component.context }}
-          file: ${{ matrix.component.dockerfile }}
-          target: ${{ matrix.component.target }}
-          build-args: ${{ matrix.component.build_args }}
-          platforms: linux/${{ matrix.arch }}
-          tags: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
-          labels: |
+      - name: Build image with Podman
+        shell: bash
+        env:
+          FILE: ${{ matrix.component.dockerfile }}
+          TARGET: ${{ matrix.component.target }}
+          PLATFORM: linux/${{ matrix.arch }}
+          CONTEXT: ${{ matrix.component.context }}
+          IMAGE: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
+          BUILD_ARGS: ${{ matrix.component.build_args }}
+          LABELS: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=0.0.0-pr.${{ needs.plan.outputs.pr }}
             org.opencontainers.image.created=${{ github.event.repository.updated_at }}
             org.opencontainers.image.title=${{ matrix.component.image }}
             org.opencontainers.image.url=https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          cache-from: ${{ env.ACT != 'true' && format('type=gha,scope={0}-{1}', matrix.component.image, matrix.arch) || '' }}
-          cache-to: ${{ env.ACT != 'true' && format('type=gha,mode=max,scope={0}-{1}', matrix.component.image, matrix.arch) || '' }}
-          load: true
-          push: false
+        run: |
+          set -euo pipefail
+          target_opts=()
+          [[ -z "$TARGET" ]] || target_opts+=(--target "$TARGET")
+          opts=()
+          while IFS= read -r value; do
+            [[ -z "$value" ]] || opts+=(--build-arg "$value")
+          done <<< "$BUILD_ARGS"
+          while IFS= read -r value; do
+            [[ -z "$value" ]] || opts+=(--label "$value")
+          done <<< "$LABELS"
+          podman build --format docker -f "$FILE" "${target_opts[@]}" --platform "$PLATFORM" "${opts[@]}" -t "$IMAGE" "$CONTEXT"
       - name: Save built image without rebuilding
         if: env.ACT != 'true'
         env:
           IMAGE: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
-        run: docker save --output "$RUNNER_TEMP/image.tar" "$IMAGE"
+        run: podman save --format docker-archive --output "$RUNNER_TEMP/image.tar" "$IMAGE"
       - name: Record source tree and artifact provenance
         env:
           PR_NUMBER: ${{ needs.plan.outputs.pr }}
@@ -149,7 +156,7 @@ jobs:
     needs:
       - plan
       - publish
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, agawam-build]
     permissions:
       contents: read
       statuses: write
