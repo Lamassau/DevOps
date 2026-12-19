@@ -36,7 +36,7 @@ permissions:
 jobs:
   plan:
     name: Build plan
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     outputs:
       build: ${{ steps.plan.outputs.build }}
       pr: ${{ steps.plan.outputs.pr }}
@@ -78,7 +78,7 @@ jobs:
     if: needs.plan.outputs.build == 'true'
     needs:
       - plan
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","linux","x64","agawam-build"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -156,7 +156,7 @@ jobs:
     needs:
       - plan
       - publish
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     permissions:
       contents: read
       statuses: write

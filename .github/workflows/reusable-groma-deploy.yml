@@ -99,7 +99,7 @@ concurrency:
 jobs:
   validate:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !inputs.rollback
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     timeout-minutes: 10
     permissions:
       contents: read
@@ -185,7 +185,7 @@ jobs:
   build:
     needs: validate
     if: inputs.build
-    runs-on: ${{ contains(matrix.platformsText, 'arm64') && 'ubuntu-24.04' || fromJSON('["self-hosted","linux","x64","agawam-build"]') }}
+    runs-on: ${{ contains(matrix.platformsText, 'arm64') && 'ubuntu-24.04' || fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -344,7 +344,7 @@ jobs:
     needs: [validate, build]
     # Runs after a successful build, or straight after validation when build is false.
     if: ${{ !cancelled() && !inputs.rollback && needs.validate.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped' && !inputs.build) }}
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     timeout-minutes: 20
     environment: ${{ inputs.environment }}
     permissions:
@@ -477,7 +477,7 @@ jobs:
   rollback:
     # Run by hand: the caller passes rollback: true from its workflow_dispatch.
     if: inputs.rollback
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     timeout-minutes: 20
     environment: ${{ inputs.environment }}
     permissions:

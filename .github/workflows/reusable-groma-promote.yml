@@ -64,7 +64,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   plan:
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     timeout-minutes: 15
     permissions:
       contents: read
@@ -149,7 +149,7 @@ jobs:
     # its environment's reviewers, who see the risky plan in the plan job's summary.
     needs: plan
     if: needs.plan.outputs.risky == 'true' && inputs.to != 'production' && inputs.to != 'prod'
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     timeout-minutes: 5
     environment: ${{ inputs.to }}-approval
     permissions:
@@ -168,7 +168,7 @@ jobs:
     needs: [plan, approve]
     # After the reviewer approved a risky plan, or straight away for any other plan.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' && (needs.approve.result == 'success' || needs.approve.result == 'skipped' && (needs.plan.outputs.risky != 'true' || inputs.to == 'production' || inputs.to == 'prod')) }}
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     timeout-minutes: 20
     # Required reviewers on this GitHub environment approve the plan shown in the plan job's summary.
     environment: ${{ inputs.to }}
@@ -215,7 +215,7 @@ jobs:
     needs: [plan, deploy]
     # After the deploy, or straight after the plan when the target already runs these images.
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped' && needs.plan.outputs.changed != 'true') }}
-    runs-on: [self-hosted, linux, x64, agawam-build]
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
     timeout-minutes: 10
     permissions:
       packages: write
