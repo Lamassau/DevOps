@@ -22,7 +22,7 @@ jobs:
       contents: read
       actions: read
       packages: write
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@0692955a2ba8e915e23f2ef342b9e78911cd6803
     with:
       from: dev
       to: staging
@@ -42,7 +42,7 @@ jobs:
       contents: read
       actions: read
       packages: write # required by the reusable workflow build job, which rollback skips
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@0692955a2ba8e915e23f2ef342b9e78911cd6803
     with:
       environment: staging
       overlay: staging
