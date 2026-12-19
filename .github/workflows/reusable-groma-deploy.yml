@@ -339,7 +339,7 @@ jobs:
         with:
           name: groma-image-${{ inputs.environment }}-${{ needs.validate.outputs.project }}-${{ matrix.service }}
           path: image-records/*.json
-          retention-days: 7
+          retention-days: 1
   deploy:
     needs: [validate, build]
     # Runs after a successful build, or straight after validation when build is false.

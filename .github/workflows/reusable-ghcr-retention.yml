@@ -1,0 +1,109 @@
+name: Retain five successful native builds per CI image
+on:
+  workflow_call:
+    inputs:
+      services:
+        required: true
+        type: string
+      build-workflow:
+        required: true
+        type: string
+permissions:
+  actions: read
+  packages: write
+  pull-requests: read
+  contents: read
+jobs:
+  prune:
+    runs-on: [self-hosted, linux, x64, lamassau-gaa]
+    timeout-minutes: 30
+    steps:
+      - name: Prune isolated CI packages only
+        shell: python3 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICES: ${{ inputs.services }}
+          BUILD_WORKFLOW: ${{ inputs.build-workflow }}
+        run: |
+          import json, os, re, subprocess
+          from functools import cache
+          from urllib.parse import quote
+
+          repo = os.environ['GITHUB_REPOSITORY']
+          owner, project = repo.split('/')
+          api = f'repos/{repo}'
+
+          def get(path):
+              return json.loads(subprocess.check_output(['gh','api',path]))
+
+          def pages(path):
+              items = []
+              for page in range(1, 1001):
+                  group = get(f"{path}?per_page=100&page={page}")
+                  items.extend(group)
+                  if len(group) < 100:
+                      return items
+              raise ValueError("Pagination limit exceeded")
+
+          @cache
+          def run_info(run):
+              result = get(f'{api}/actions/runs/{run}')
+              if (result['repository']['full_name'] != repo or result['id'] != run
+                      or result['head_repository']['full_name'] != repo
+                      or result['event'] not in ('pull_request','workflow_dispatch')
+                      or result['path'].split('@')[0] != '.github/workflows/' + os.environ['BUILD_WORKFLOW']):
+                  return None
+              return result
+
+          def candidates(versions, opened):
+              groups = {}
+              for version in versions:
+                  tags = version['metadata']['container']['tags']
+                  if len(tags) != 1:
+                      continue
+                  match = re.fullmatch(r'run-(\d+)-(amd64|arm64)-pr-(\d+)', tags[0])
+                  if match:
+                      run, arch, pr = match.groups()
+                      groups.setdefault((int(run),int(pr)), {})[arch] = version
+              successes = 0
+              for (run, pr), images in sorted(groups.items(), reverse=True):
+                  info = run_info(run)
+                  if not info or info['status'] != 'completed':
+                      continue
+                  if info['conclusion'] == 'success':
+                      if set(images) != {'amd64','arm64'}:
+                          continue
+                      successes += 1
+                      if successes <= 5:
+                          continue
+                  elif info['conclusion'] not in ('failure','cancelled','timed_out'):
+                      continue
+                  if pr not in opened:
+                      yield from images.values()
+
+          def clean():
+              opened = {p['number'] for p in pages(api+'/pulls')}
+              for service in json.loads(os.environ['SERVICES']):
+                  if not re.fullmatch('[a-z0-9_-]+',service):
+                      raise ValueError('Unexpected service')
+                  name = f'{project.lower()}-ci/{service}'
+                  path = f'users/{owner}/packages/container/{quote(name,safe="")}'
+                  result = subprocess.run(['gh','api',path],capture_output=True,text=True)
+                  if result.returncode and 'HTTP 404' in result.stderr:
+                      print('No visible candidates:',name)
+                      continue
+                  result.check_returncode()
+                  package = json.loads(result.stdout)
+                  if package['name'] != name or package['repository']['full_name'] != repo:
+                      raise ValueError('Unexpected package owner')
+                  versions = path+'/versions'
+                  for item in candidates(pages(versions), opened):
+                      url = f'{versions}/{item["id"]}'
+                      current = get(url)
+                      if current['name'] != item['name'] or current['metadata'] != item['metadata']:
+                          continue
+                      print('Removing superseded candidate',name,item['metadata']['container']['tags'])
+                      subprocess.run(['gh','api','--method','DELETE',url],check=True)
+
+          if __name__ == '__main__':
+              clean()
