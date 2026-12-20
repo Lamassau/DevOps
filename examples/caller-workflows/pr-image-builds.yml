@@ -2,7 +2,7 @@ name: PR image builds
 on:
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
     paths-ignore:
       - VERSION
       - CHANGELOG.md
@@ -14,14 +14,17 @@ on:
         required: true
         type: string
 permissions:
+  packages: write
+  statuses: write
   contents: read
   pull-requests: read
 concurrency:
-  group: pr-build-${{ github.event.pull_request.number || inputs.pr || github.ref }}
+  group: pr-build-${{ github.event.pull_request.number || inputs.pr || github.ref }}${{ (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'lamassau-runners') && '-active' || '-ignored' }}
   cancel-in-progress: true
 jobs:
   build:
-    uses: Lamassau/DevOps/.github/workflows/reusable-pr-image-builds.yml@v0.1.1
+    if: ${{ github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'lamassau-runners' }}
+    uses: Lamassau/DevOps/.github/workflows/reusable-pr-image-builds.yml@v1
     with:
       base_branch: develop
       release_script_path: .github/release/release.py

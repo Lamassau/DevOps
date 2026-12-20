@@ -99,7 +99,7 @@ concurrency:
 jobs:
   validate:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !inputs.rollback
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -185,7 +185,7 @@ jobs:
   build:
     needs: validate
     if: inputs.build
-    runs-on: ubuntu-latest
+    runs-on: ${{ contains(matrix.platformsText, 'arm64') && 'ubuntu-24.04' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -224,10 +224,10 @@ jobs:
           SERVICE: ${{ matrix.service }}
         run: bash "scripts/groma-build/$SERVICE.sh"
       - uses: docker/setup-qemu-action@v3
-        if: steps.native.outputs.enabled != 'true'
+        if: runner.environment == 'github-hosted' && steps.native.outputs.enabled != 'true'
       - uses: docker/setup-buildx-action@v3
         id: buildx
-        if: steps.native.outputs.enabled != 'true'
+        if: runner.environment == 'github-hosted' && steps.native.outputs.enabled != 'true'
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -277,7 +277,8 @@ jobs:
             echo "GROMA_EOF"
           } >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
-        id: image
+        if: runner.environment == 'github-hosted'
+        id: hosted-image
         with:
           builder: ${{ steps.native.outputs.enabled == 'true' && 'default' || steps.buildx.outputs.name }}
           context: app/${{ matrix.context }}
@@ -292,6 +293,36 @@ jobs:
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      - name: Build and publish the native image with Podman
+        if: runner.environment == 'self-hosted'
+        id: image
+        shell: bash
+        env:
+          CONTEXT: app/${{ matrix.context }}
+          FILE: app/${{ matrix.dockerfile }}
+          TARGET: ${{ matrix.target }}
+          BUILD_ARGS: ${{ matrix.buildArgsText }}
+          SECRET_FILES: ${{ steps.build-secrets.outputs.files }}
+          TAGS: ${{ steps.coordinates.outputs.tags }}
+        run: |
+          set -euo pipefail
+          opts=(--format docker --file "$FILE" --platform linux/amd64)
+          [[ -z "$TARGET" ]] || opts+=(--target "$TARGET")
+          while IFS= read -r arg; do
+            [[ -z "$arg" ]] || opts+=(--build-arg "$arg")
+          done <<< "$BUILD_ARGS"
+          while IFS= read -r pair; do
+            [[ -z "$pair" ]] || opts+=(--secret "id=${pair%%=*},src=${pair#*=}")
+          done <<< "$SECRET_FILES"
+          mapfile -t tags <<< "$TAGS"
+          test -n "${tags[0]}"
+          podman build "${opts[@]}" --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "${tags[0]}" "$CONTEXT"
+          for tag in "${tags[@]}"; do
+            podman push --digestfile "$RUNNER_TEMP/digest" "${tags[0]}" "docker://$tag"
+          done
+          echo "digest=$(cat "$RUNNER_TEMP/digest")" >> "$GITHUB_OUTPUT"
       - name: Remove BuildKit secret files
         if: always()
         run: rm -rf "$RUNNER_TEMP/groma-build-secrets-${{ matrix.service }}"
@@ -299,7 +330,7 @@ jobs:
         env:
           SERVICE: ${{ matrix.service }}
           IMAGE: ${{ steps.coordinates.outputs.image }}
-          DIGEST: ${{ steps.image.outputs.digest }}
+          DIGEST: ${{ steps.image.outputs.digest || steps.hosted-image.outputs.digest }}
         run: |
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           mkdir -p image-records
@@ -308,12 +339,12 @@ jobs:
         with:
           name: groma-image-${{ inputs.environment }}-${{ needs.validate.outputs.project }}-${{ matrix.service }}
           path: image-records/*.json
-          retention-days: 7
+          retention-days: 1
   deploy:
     needs: [validate, build]
     # Runs after a successful build, or straight after validation when build is false.
     if: ${{ !cancelled() && !inputs.rollback && needs.validate.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped' && !inputs.build) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     environment: ${{ inputs.environment }}
     permissions:
@@ -446,7 +477,7 @@ jobs:
   rollback:
     # Run by hand: the caller passes rollback: true from its workflow_dispatch.
     if: inputs.rollback
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     environment: ${{ inputs.environment }}
     permissions:

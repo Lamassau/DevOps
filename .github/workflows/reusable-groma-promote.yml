@@ -64,7 +64,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -133,7 +133,7 @@ jobs:
           own="ghcr.io/${GITHUB_REPOSITORY,,}-"
           while IFS= read -r image; do
             [[ "$image" == "$own"* ]] || continue
-            revision="$(docker buildx imagetools inspect "$image" --format '{{json .Image}}' |
+            revision="$(skopeo inspect --config "docker://$image" |
               jq -r 'if has("config") then .config.Labels else ([.[]][0].config.Labels) end | .["org.opencontainers.image.revision"] // empty')"
             if [[ ! "$revision" =~ ^[a-f0-9]{40}$ ]]; then
               echo "::error::$image has no source revision label; deploy the source environment again from CI first"; exit 1
@@ -149,7 +149,7 @@ jobs:
     # its environment's reviewers, who see the risky plan in the plan job's summary.
     needs: plan
     if: needs.plan.outputs.risky == 'true' && inputs.to != 'production' && inputs.to != 'prod'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     environment: ${{ inputs.to }}-approval
     permissions:
@@ -168,7 +168,7 @@ jobs:
     needs: [plan, approve]
     # After the reviewer approved a risky plan, or straight away for any other plan.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' && (needs.approve.result == 'success' || needs.approve.result == 'skipped' && (needs.plan.outputs.risky != 'true' || inputs.to == 'production' || inputs.to == 'prod')) }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     # Required reviewers on this GitHub environment approve the plan shown in the plan job's summary.
     environment: ${{ inputs.to }}
@@ -215,12 +215,11 @@ jobs:
     needs: [plan, deploy]
     # After the deploy, or straight after the plan when the target already runs these images.
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped' && needs.plan.outputs.changed != 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       packages: write
     steps:
-      - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -241,6 +240,6 @@ jobs:
             repository="${image%@*}"
             for tag in "${tags[@]}"; do
               [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "::error::invalid image tag $tag"; exit 1; }
-              docker buildx imagetools create --tag "$repository:$tag" "$image"
+              skopeo copy --all --preserve-digests "docker://$image" "docker://$repository:$tag"
             done
           done < <(printf '%s' "$IMAGES" | jq -r '.[]')

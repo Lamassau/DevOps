@@ -2,12 +2,46 @@
 
 Central reusable GitHub Actions for Lamassau repositories.
 
-Release version: **0.1.1** (Git tag `v0.1.1`).
+The `v1` workflow tag tracks compatible releases, starting with `v1.0.0`.
 Groma deployment templates pin stable **v2.0.0**. The installer accepts stable
 version tags or commits belonging to published stable releases, verifies archive
 checksums and embedded revisions, and rejects prereleases. `latest` resolves a
 stable release and is permitted only for dev. Version 2.0.0 removes the old local
 development loop, Enki and app-ops jobs; review Groma's changelog before migration.
+
+## Runner selection
+
+GitHub hosts Linux jobs by default. On a private, same-repository pull request,
+add the **lamassau-runners** label to start another run using the
+`self-hosted`, `linux`, `x64`, `lamassau-gaa` pool. Removing it starts a
+fresh run under the default policy. Forks, public projects and
+`pull_request_target` stay hosted. Native ARM64 and multi-platform builds
+requiring emulation use GitHub infrastructure. Windows jobs retain their own pool.
+
+For the enrolled repositories, change the **LAMASSAU_RUNNER_MODE** Actions
+variable in Lamassau/DevOps to **local** when included minutes run out.
+Set it back to **hosted** to restore the default. This is a manual switch.
+The runner host mirrors the value to private callers every five minutes.
+Wait for synchronization before starting a new run. In-flight jobs do not move.
+If the sync host is offline, the last mirrored setting remains in effect.
+
+GitHub evaluates runner access and variables in the caller. Register the pool
+on each personal repository or grant an organization runner group access to
+the callers. A runner registered on DevOps alone cannot serve these callers.
+Only grant repository write access to people trusted to run code on the host.
+
+For one-time onboarding, run `python3 scripts/sync-runner-mode.py REPOS --labels`
+from an authenticated admin host. REPOS is a local file with one owner/repo
+per line. Run the same command without the label flag on a five-minute timer.
+Keep credentials and the private repository list off this public repository.
+Use the templates for trigger wiring. For existing fleet layouts the helper
+`scripts/runner-policy.py` updates the supplied workflow paths in place.
+Review the diff before publishing. Inline application jobs need their own
+runner expression because GitHub evaluates it before any step can execute.
+
+The workflow tag is a trust boundary. Review changes before moving `v1` to
+a new compatible release. Versioned release tags should stay fixed. The
+Groma binary version and image digests are independent of the workflow tag.
 
 ## What this repo provides
 
@@ -53,7 +87,7 @@ permissions:
   statuses: write
 jobs:
   preview:
-    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@v1
     with:
       base_branch: develop
       release_script_path: .github/release/release.py
@@ -87,7 +121,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   validate:
-    uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@v1
     with:
       commands: |
         pnpm install --frozen-lockfile
@@ -104,9 +138,9 @@ or split them across several callers if every check should report independently.
 ## Application migration notes
 
 - Preserve workflow filenames, events, concurrency groups, and existing required status contexts (e.g. `PR build` and `Release preview`).
-- `reusable-pr-image-builds.yml` accepts a service matrix, preserving native architecture builds, labels, caches, artifact provenance, and the final status. A custom compiler pipeline can remain in the app.
+- `reusable-pr-image-builds.yml` accepts a service matrix, preserving native architecture builds, labels, GHCR provenance, and the final status. A custom compiler pipeline can remain in the app.
 - `reusable-release-preview.yml` runs the release helper from the trusted base branch only; PR code is never executed by this privileged preview.
-- `reusable-release-publish.yml` publishes reviewed, previously built artifacts; no rebuild or new deployment trigger is introduced.
+- `reusable-release-publish.yml` publishes reviewed, previously built GHCR images; no rebuild or new deployment trigger is introduced.
 - Secrets remain in caller GitHub environments or repositories; do not use implicit secret inheritance.
 
 ## Required caller expectations
@@ -171,7 +205,7 @@ Each app calls them from small workflow files whose templates are in [`templates
 
 ```yaml
 ci:
-  templates: Lamassau/DevOps/templates/groma-app@v0.1.1
+  templates: Lamassau/DevOps/templates/groma-app@v1
 ```
 
 `groma new` writes them into a new app, and `groma workspace ci --apply` writes them into every app in `apps.yaml` and commits them there (you push). **To change what every app runs, change a template here**, merge it, then run `groma workspace ci --apply`. Deleting a template removes that file from every app.
@@ -184,7 +218,7 @@ ci:
 
 ### One-time setup
 
-1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Pin caller workflow references to an approved full commit SHA; update pins in reviewed PRs.
+1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Use the reviewed `@v1` tag for shared workflows, or an exact version tag to freeze updates.
 2. **Groma access:** public releases use the built-in token; private releases require `GROMA_TOKEN` with Contents: read on the Groma repository. For a private workspace, supply `IDEAS_SYNC_TOKEN` with Contents: read on that repository.
 3. **Groma version:** all templates default to stable `v2.0.0`, optionally overridden by environment-specific variables. Staging and production require a stable tag or published stable commit SHA, using `GROMA_STAGING_REF` / `GROMA_PRODUCTION_REF`, then `GROMA_REF`, then the generated default. Validation and deploy jobs use the same revision and archive checksum.
 4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.

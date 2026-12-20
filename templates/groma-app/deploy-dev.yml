@@ -6,6 +6,7 @@
 name: Dev
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     branches: [develop]
   push:
     tags: ['dev-*']
@@ -14,11 +15,11 @@ permissions:
   contents: read
 jobs:
   plan:
-    if: github.event_name == 'pull_request'
+    if: ${{ (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'lamassau-runners') && (github.event_name == 'pull_request') }}
     permissions:
       contents: read
       pull-requests: write
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@v1
     with:
       environment: dev
       overlay: dev
@@ -34,12 +35,12 @@ jobs:
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
   deploy:
-    if: github.event_name == 'push'
+    if: ${{ (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'lamassau-runners') && (github.event_name == 'push') }}
     permissions:
       contents: read
       actions: read
       packages: write
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v1
     with:
       environment: dev
       overlay: dev
@@ -64,12 +65,12 @@ jobs:
       GROMA_VAULT_PASSWORD_FILE_B64: ${{ secrets.GROMA_VAULT_PASSWORD_FILE_B64 }}
       BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
   rollback:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'lamassau-runners') && (github.event_name == 'workflow_dispatch') }}
     permissions:
       contents: read
       actions: read
       packages: write # required by the reusable workflow build job, which rollback skips
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v1
     with:
       environment: dev
       overlay: dev
