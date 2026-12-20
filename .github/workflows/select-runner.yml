@@ -1,0 +1,76 @@
+name: Select available Linux runners
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: auto
+      components:
+        type: string
+        default: '[]'
+    secrets:
+      RUNNER_STATUS_TOKEN:
+        required: false
+    outputs:
+      runner:
+        value: ${{ jobs.route.outputs.runner }}
+      matrix:
+        value: ${{ jobs.route.outputs.matrix }}
+permissions: {}
+jobs:
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      runner: ${{ steps.pool.outputs.runner }}
+      matrix: ${{ steps.pool.outputs.matrix }}
+    steps:
+      # Never check out PR code in this job. Only the runner inventory needs a token.
+      - id: pool
+        env:
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          MODE: ${{ inputs.mode }}
+          COMPONENTS: ${{ inputs.components }}
+          TRUSTED: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          env = os.environ
+          mode = env['MODE'] or 'auto'
+          if mode not in ('local', 'auto', 'github'):
+              raise SystemExit('Expected auto, local or github')
+          hosted = ['ubuntu-24.04']
+          labels = ['self-hosted', 'linux', 'x64', 'lamassau-gaa', 'agawam-ready']
+          pool = []
+          trusted = env['TRUSTED'] == 'true'
+          if trusted and mode == 'local':
+              pool = [labels]
+          elif trusted and mode == 'auto':
+              if env.get('GH_TOKEN'):
+                  try:
+                      raw = subprocess.check_output(
+                          ['gh', 'api', '--paginate', '--slurp',
+                           'repos/' + env['GITHUB_REPOSITORY'] + '/actions/runners?per_page=100'],
+                          timeout=20, stderr=subprocess.DEVNULL)
+                      for page in json.loads(raw):
+                          for runner in page['runners']:
+                              tags = {t['name'].lower() for t in runner['labels']}
+                              if (runner['status'] == 'online' and runner['busy'] is False
+                                      and set(labels) <= tags):
+                                  pool.append(labels)
+                  except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+                      pool.clear()
+                      print('::warning::Runner inventory unavailable. Using GitHub-hosted Linux.')
+              else:
+                  print('::warning::No RUNNER_STATUS_TOKEN. Using GitHub-hosted Linux.')
+          print(f'{mode}: {len(pool)} local lanes, trusted={trusted}')
+          matrix = []
+          for index, component in enumerate(json.loads(env['COMPONENTS'])):
+              target = labels if trusted and mode == 'local' else (pool[index] if index < len(pool) else hosted)
+              matrix.append(dict(component=component, arch='amd64', target=target))
+              matrix.append(dict(component=component, arch='arm64', target=['ubuntu-24.04-arm']))
+          with open(env['GITHUB_OUTPUT'], 'a') as output:
+              print('runner=' + json.dumps(pool[0] if pool else hosted), file=output)
+              print('matrix=' + json.dumps({'include':matrix}, separators=(',', ':')), file=output)
+          PY
