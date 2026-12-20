@@ -18,7 +18,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@418a68ecd019e2852f0a6a94940d053fd6ec23d8
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-plan.yml@357d5e61026066addbf4eec602d415cd5b0830fa
     with:
       environment: dev
       overlay: dev

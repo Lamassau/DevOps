@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    uses: Lamassau/DevOps/.github/workflows/reusable-pr-image-builds.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-pr-image-builds.yml@357d5e61026066addbf4eec602d415cd5b0830fa
     with:
       base_branch: develop
       release_script_path: .github/release/release.py
