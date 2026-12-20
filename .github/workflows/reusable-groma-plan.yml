@@ -63,10 +63,13 @@ on:
 permissions:
   contents: read
 jobs:
+  route:
+    uses: ./.github/workflows/select-runner.yml
   plan:
+    needs: route
     # Secrets are not given to pull requests from forks, and their code must not reach the target.
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, linux, x64, lamassau-gaa]
+    runs-on: ${{ fromJSON(needs.route.outputs.runner) }}
     timeout-minutes: 10
     permissions:
       contents: read

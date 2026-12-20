@@ -34,13 +34,17 @@ permissions:
   statuses: write
 
 jobs:
+  route:
+    uses: ./.github/workflows/select-runner.yml
   plan:
+    needs: route
     name: Build plan
     permissions:
       contents: read
       pull-requests: read
-    runs-on: [self-hosted, linux, x64, lamassau-gaa]
+    runs-on: ${{ fromJSON(needs.route.outputs.runner) }}
     outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
       build: ${{ steps.plan.outputs.build }}
       pr: ${{ steps.plan.outputs.pr }}
       head: ${{ steps.plan.outputs.head }}
@@ -63,23 +67,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
         run: python3 "${{ inputs.release_script_path }}" plan
+      - id: targets
+        if: steps.plan.outputs.build == 'true'
+        env:
+          COMPONENTS: ${{ inputs.matrix_json }}
+          PRIMARY: ${{ needs.route.outputs.runner }}
+          SECONDARY: ${{ needs.route.outputs.second }}
+          MODE: ${{ vars.AGAWAM_MODE }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          env = os.environ
+          lanes = [json.loads(env['PRIMARY']), json.loads(env['SECONDARY'])]
+          jobs = []
+          for i, component in enumerate(json.loads(env['COMPONENTS'])):
+              if env['MODE'] == 'local':
+                  target = lanes[i % 2]
+              else:
+                  target = lanes[i] if i < 2 else ['ubuntu-24.04']
+              jobs.append(dict(component=component, arch='amd64', target=target))
+              jobs.append(dict(component=component, arch='arm64', target=['ubuntu-24.04-arm']))
+          with open(env['GITHUB_OUTPUT'], 'a') as output:
+              print('matrix=' + json.dumps({'include': jobs}, separators=(',', ':')), file=output)
+          PY
   publish:
     name: Build ${{ matrix.component.image }} (${{ matrix.arch }}) [ghcr:${{ needs.plan.outputs.pr }}:${{ needs.plan.outputs.head }}]
     if: needs.plan.outputs.build == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs:
       - plan
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') }}
+    runs-on: ${{ matrix.target }}
     timeout-minutes: 45
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: false
-      matrix:
-        arch:
-          - amd64
-          - arm64
-        component: ${{ fromJSON(inputs.matrix_json) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Use local worktree
         if: env.ACT == 'true'
@@ -150,7 +173,7 @@ jobs:
     needs:
       - plan
       - publish
-    runs-on: [self-hosted, linux, x64, lamassau-gaa]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       statuses: write

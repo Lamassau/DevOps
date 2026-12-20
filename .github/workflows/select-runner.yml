@@ -1,21 +1,11 @@
 name: Select available Linux runners
 on:
   workflow_call:
-    inputs:
-      mode:
-        type: string
-        default: auto
-      components:
-        type: string
-        default: '[]'
-    secrets:
-      RUNNER_STATUS_TOKEN:
-        required: false
     outputs:
       runner:
         value: ${{ jobs.route.outputs.runner }}
-      matrix:
-        value: ${{ jobs.route.outputs.matrix }}
+      second:
+        value: ${{ jobs.route.outputs.second }}
 permissions: {}
 jobs:
   route:
@@ -23,54 +13,37 @@ jobs:
     timeout-minutes: 2
     outputs:
       runner: ${{ steps.pool.outputs.runner }}
-      matrix: ${{ steps.pool.outputs.matrix }}
+      second: ${{ steps.pool.outputs.second }}
     steps:
-      # Never check out PR code in this job. Only the runner inventory needs a token.
       - id: pool
         env:
-          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-          MODE: ${{ inputs.mode }}
-          COMPONENTS: ${{ inputs.components }}
-          TRUSTED: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+          MODE: ${{ vars.AGAWAM_MODE }}
+          MINI: ${{ vars.AGAWAM_MINI }}
+          BOOK: ${{ vars.AGAWAM_BOOK }}
+          TRUSTED: ${{ github.event.repository.private && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
         shell: bash
         run: |
           python3 - <<'PY'
-          import json, os, subprocess
-          env = os.environ
-          mode = env['MODE'] or 'auto'
-          if mode not in ('local', 'auto', 'github'):
-              raise SystemExit('Expected auto, local or github')
+          import json, os, time
+          mode = os.environ['MODE'] or 'auto'
+          if mode not in ('auto', 'github', 'local'):
+              raise SystemExit('AGAWAM_MODE must be auto, github or local')
+          labels = ['self-hosted', 'linux', 'x64', 'lamassau-gaa']
           hosted = ['ubuntu-24.04']
-          labels = ['self-hosted', 'linux', 'x64', 'lamassau-gaa', 'agawam-ready']
           pool = []
-          trusted = env['TRUSTED'] == 'true'
-          if trusted and mode == 'local':
-              pool = [labels]
-          elif trusted and mode == 'auto':
-              if env.get('GH_TOKEN'):
-                  try:
-                      raw = subprocess.check_output(
-                          ['gh', 'api', '--paginate', '--slurp',
-                           'repos/' + env['GITHUB_REPOSITORY'] + '/actions/runners?per_page=100'],
-                          timeout=20, stderr=subprocess.DEVNULL)
-                      for page in json.loads(raw):
-                          for runner in page['runners']:
-                              tags = {t['name'].lower() for t in runner['labels']}
-                              if (runner['status'] == 'online' and runner['busy'] is False
-                                      and set(labels) <= tags):
-                                  pool.append(labels)
-                  except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
-                      pool.clear()
-                      print('::warning::Runner inventory unavailable. Using GitHub-hosted Linux.')
-              else:
-                  print('::warning::No RUNNER_STATUS_TOKEN. Using GitHub-hosted Linux.')
-          print(f'{mode}: {len(pool)} local lanes, trusted={trusted}')
-          matrix = []
-          for index, component in enumerate(json.loads(env['COMPONENTS'])):
-              target = labels if trusted and mode == 'local' else (pool[index] if index < len(pool) else hosted)
-              matrix.append(dict(component=component, arch='amd64', target=target))
-              matrix.append(dict(component=component, arch='arm64', target=['ubuntu-24.04-arm']))
-          with open(env['GITHUB_OUTPUT'], 'a') as output:
-              print('runner=' + json.dumps(pool[0] if pool else hosted), file=output)
-              print('matrix=' + json.dumps({'include':matrix}, separators=(',', ':')), file=output)
+          trusted = os.environ['TRUSTED'] == 'true'
+          now = int(time.time())
+          if trusted and mode != 'github':
+              for key, name in [('MINI','MacMini-Fedora-Agawam'), ('BOOK','Macbook-Fedora-Agawam')]:
+                  value = os.environ.get(key, '')
+                  if value.isascii() and value.isdigit() and len(value) <= 12 and 0 <= now-int(value) < 180:
+                      pool.append(labels + [name])
+          if trusted and mode == 'local' and not pool:
+              raise SystemExit('No fresh local capacity. Retry when a runner is free.')
+          print(f'{mode}: {len(pool)} local x64 workers available')
+          primary = pool[0] if pool else hosted
+          secondary = pool[1] if len(pool) > 1 else (primary if mode == 'local' else hosted)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('runner=' + json.dumps(primary), file=output)
+              print('second=' + json.dumps(secondary), file=output)
           PY
