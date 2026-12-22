@@ -175,7 +175,7 @@ Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one 
 | `rc-*` (such as `rc-1.4.0`) | `main` | Promotes the images dev runs to staging, with no rebuild | `staging`, the git tag |
 | `v*.*.*` (such as `v1.4.0`) | `main` | Promotes the images staging runs to production, after the `production` environment's reviewers approve | `production`, the git tag |
 
-A tag on a commit that is not on its branch fails the run. Promotion also checks that each promoted image was built from a commit on `main` (the `org.opencontainers.image.revision` label the deploy workflow sets), so code that only reached `develop` can't reach staging. To deploy:
+A tag on a commit that is not on its branch fails the run. Promotion also checks that each promoted image was built from a commit on `main` (the `org.opencontainers.image.revision` label the deploy workflow sets), so code that only reached `develop` can't reach staging. The seven Ideas-sync apps build on `develop` instead of on the tag; see [Ideas-sync dev releases](#ideas-sync-dev-releases). To deploy:
 
 ```sh
 git tag dev-42 && git push origin dev-42      # on a develop commit
@@ -250,9 +250,18 @@ standard multi-platform Buildx builds.
 
 ### Ideas-sync dev releases
 
-The seven Ideas-sync apps use the shared v1 workflow. Normal dev release tags on the current develop commit build on GitHub-hosted runners. After all builds succeed, the publication job checks the commit and release digests for every service before tagging existing manifests as `latest`. The deploy job reads `latest`, checks it against the requested commit, and passes the exact digests to Groma. A mismatch stops deployment. A partial registry update can be repaired by rerunning the publication job against the same develop head.
+The seven Ideas-sync apps are listed by name in the shared `v1` workflows. For dev, they build and deploy in two separate steps:
 
-* To redeploy, open the most recent successful dev release for the current commit in GitHub Actions and rerun only the `deploy / deploy` job. The Dev workflow's manual Run workflow button performs a rollback.
-* A `dev-latest-<full-commit-sha>` or `dev-reuse-<full-commit-sha>` tag deploys existing latest images without building or publishing.
-* A `dev-publish-latest-<full-commit-sha>` tag seeds latest from existing `dev-groma-<first-12-sha-characters>` images without building or deploying. Each service must already have a matching full SHA tag.
-* Only dev releases use this policy. Promotion and rollback continue to use the previously selected releases.
+1. **A push to `develop` builds and doesn't deploy.** The workflow compares the commit with the app's last recorded release (`versions.yaml` on the app's `service-releases` branch) and builds only the services that changed. It returns them in its `selected` output. A job in the app's own workflow then runs the `services` action with `operation: publish`. That job tags every service's image with the commit, moves `latest` and records the release.
+2. **A `dev-*` tag deploys and doesn't build.** For every service, the image tagged with the commit must be the same one as `latest`. The deploy passes those exact digests to Groma, and a mismatch stops it. So tag the newest published `develop` commit, after its publish job has finished.
+
+Some dev tags do something else. `SHA` is the full SHA of the tagged commit:
+
+| Tag | Does |
+|---|---|
+| `dev-latest-SHA`, `dev-latest-SHA-N-N`, `dev-reuse-SHA` | The same as any `dev-*` tag. The numbers allow the same commit to be deployed again. |
+| `dev-publish-latest-SHA` | Points `latest` at the existing `dev-groma-SHORTSHA` images (the first 12 characters of the SHA). It neither builds nor deploys. Each service must already have an image tagged with the full SHA. |
+| `dev-inventory-SHA-N` | Reports what is running. It changes nothing. |
+
+- **To redeploy,** push a new `dev-*` tag on the same commit, or rerun the `deploy / deploy` job of its last run. The Dev workflow's **Run workflow** button rolls back instead.
+- **Only dev works this way.** Promotion and rollback are the same as for every other app.
