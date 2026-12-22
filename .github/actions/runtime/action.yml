@@ -30,9 +30,9 @@ runs:
         trap 'rm -f "$result"; ssh-agent -k >/dev/null 2>&1 || true' EXIT
         if [[ "$OPERATION" == inventory ]]; then
           [[ "$GITHUB_REF_NAME" =~ ^dev-inventory-${GITHUB_SHA}-[0-9]+$ ]]
-          GROMA_INPUT=$(jq -c '.build=false' <<< "$GROMA_INPUT") toolkit/bin/groma internal-ci plan > "$result"
+          GROMA_INPUT=$(jq -c '.build=false' <<< "$GROMA_INPUT") toolkit/bin/groma-deploy internal-ci plan > "$result"
         else
-          toolkit/bin/groma internal-ci "$OPERATION" | tee "$result"
+          toolkit/bin/groma-deploy internal-ci "$OPERATION" | tee "$result"
         fi
         case "${GITHUB_REPOSITORY,,}" in
           lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)

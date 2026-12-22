@@ -7,7 +7,6 @@ case "$(uname -m)" in
   aarch64) arch=arm64 ;;
   *) echo "::error::Unsupported Groma runner architecture"; exit 1 ;;
 esac
-archive="groma-linux-$arch.tar.gz"
 ref="$GROMA_REF"
 # Resolve only published stable releases. Revision inputs remain supported so
 # validation and deployment jobs install exactly the same reviewed artifact.
@@ -53,8 +52,13 @@ ref=$(gh api "repos/$GROMA_REPOSITORY/commits/$tag" --jq '.sha')
 [[ "$ref" =~ ^[a-f0-9]{40}$ ]]
 
 tmp=$(mktemp -d "$RUNNER_TEMP/groma-release.XXXXXX")
-trap 'unlink "$tmp/SHA256SUMS" 2>/dev/null || true; unlink "$tmp/$archive" 2>/dev/null || true; rmdir "$tmp" 2>/dev/null || true' EXIT
-gh release download "$tag" --repo "$GROMA_REPOSITORY" --pattern SHA256SUMS --pattern "$archive" --dir "$tmp"
+trap 'unlink "$tmp/SHA256SUMS" 2>/dev/null || true; unlink "$tmp/${archive:-}" 2>/dev/null || true; rmdir "$tmp" 2>/dev/null || true' EXIT
+gh release download "$tag" --repo "$GROMA_REPOSITORY" --pattern SHA256SUMS --dir "$tmp"
+# Releases made before groma-deploy existed carry the same commands in groma.
+program=groma-deploy
+if ! grep -qE "^[a-f0-9]{64} [ *]groma-deploy-linux-$arch\.tar\.gz$" "$tmp/SHA256SUMS"; then program=groma; fi
+archive="$program-linux-$arch.tar.gz"
+gh release download "$tag" --repo "$GROMA_REPOSITORY" --pattern "$archive" --dir "$tmp"
 checksum=$(awk -v name="$archive" 'NF==2 && ($2==name || $2=="*"name) {print $1}' "$tmp/SHA256SUMS")
 [[ "$checksum" =~ ^[a-f0-9]{64}$ ]]
 if [[ -n "$EXPECTED_CHECKSUM" && "$checksum" != "$EXPECTED_CHECKSUM" ]]; then
@@ -63,22 +67,23 @@ if [[ -n "$EXPECTED_CHECKSUM" && "$checksum" != "$EXPECTED_CHECKSUM" ]]; then
 fi
 printf '%s  %s\n' "$checksum" "$tmp/$archive" | sha256sum -c -
 mkdir -p "$GITHUB_WORKSPACE/toolkit/bin"
+# The workflows always call toolkit/bin/groma-deploy, whichever program it is.
+binary="$GITHUB_WORKSPACE/toolkit/bin/groma-deploy"
 # Extract only the regular executable, never archive paths or links.
-python3 - "$tmp/$archive" "$GITHUB_WORKSPACE/toolkit/bin/groma" <<'PY'
+python3 - "$tmp/$archive" "$binary" "$program" <<'PY'
 import os
 import shutil
 import sys
 import tarfile
 with tarfile.open(sys.argv[1], "r:gz") as archive:
-    matches = [entry for entry in archive if entry.name in ("groma", "./groma")]
+    matches = [entry for entry in archive if entry.name in (sys.argv[3], "./" + sys.argv[3])]
     if len(matches) != 1 or not matches[0].isfile() or not 0 < matches[0].size <= 256 * 1024 * 1024:
         raise SystemExit("Invalid Groma release binary")
     with archive.extractfile(matches[0]) as source, open(sys.argv[2], "xb") as target:
         shutil.copyfileobj(source, target)
     os.chmod(sys.argv[2], 0o700)
 PY
-binary="$GITHUB_WORKSPACE/toolkit/bin/groma"
 [[ "$("$binary" version)" == "${tag#v}" ]]
 [[ "$("$binary" --revision)" == "$ref" ]]
 printf 'revision=%s\nchecksum=%s\n' "$ref" "$checksum" >> "$GITHUB_OUTPUT"
-printf 'Installed Groma %s\n' "$ref"
+printf 'Installed %s %s\n' "$program" "$ref"
