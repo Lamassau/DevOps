@@ -1,6 +1,6 @@
 name: Reusable Groma promote
 # Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
-# and calls `groma internal-ci`; keep it in step with that command's inputs.
+# and calls `groma-deploy internal-ci`; keep it in step with that command's inputs.
 # Promotes what one environment runs to the next: the plan job reads the images
 # the source runs (its image lock, or its active release) and plans the target
 # with them; the deploy job waits for the target environment's required
@@ -81,9 +81,9 @@ jobs:
         with:
           path: app
           persist-credentials: false
-      - name: Install verified Groma binary
+      - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -107,7 +107,7 @@ jobs:
         id: plan
         run: |
           export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
-          toolkit/bin/groma internal-ci promote > "$RUNNER_TEMP/groma-promote.json"
+          toolkit/bin/groma-deploy internal-ci promote > "$RUNNER_TEMP/groma-promote.json"
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
@@ -181,9 +181,9 @@ jobs:
         with:
           path: app
           persist-credentials: false
-      - name: Install verified Groma binary
+      - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.plan.outputs.toolkit_ref }}
@@ -203,7 +203,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Deploy the approved images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/runtime@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           operation: deploy
         env:

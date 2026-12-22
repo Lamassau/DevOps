@@ -41,7 +41,7 @@ def inventory(config, target):
             options += f"IdentityFile {key}\nIdentitiesOnly yes\n"
         path = folder / "config"
         path.write_text(options)
-        command = ["toolkit/bin/groma", "apps", "--host", target, "--json"]
+        command = ["toolkit/bin/groma-deploy", "apps", "--host", target, "--json"]
         if config.get("to", config.get("environment")) in ("prod", "production"):
             command.append("--allow-production")
         output = subprocess.check_output(command, env=dict(ENV, GROMA_SSH_CONFIG=str(path)), timeout=150)

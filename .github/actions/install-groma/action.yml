@@ -1,5 +1,5 @@
 name: Install verified Groma release
-description: Download a checksummed native Groma binary and verify its revision
+description: Install toolkit/bin/groma-deploy from a checksummed Groma release and verify its revision
 inputs:
   repository:
     description: GitHub repository publishing Groma releases

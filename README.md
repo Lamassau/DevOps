@@ -165,7 +165,7 @@ Groma apps deploy only from CI; `groma deploy` and `groma rollback` refuse to ru
 
 ## Groma workflows
 
-Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one downloads a native Groma release, verifies its SHA-256 checksum and embedded revision, and runs `groma internal-ci`, which checks that the app's resolved target matches the expected one before doing anything.
+Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one installs the `groma-deploy` program from a Groma release, verifies its SHA-256 checksum and embedded revision, and runs `groma-deploy internal-ci`, which checks that the app's resolved target matches the expected one before doing anything.
 
 **Git tags decide what deploys.** Deploys run only in CI, from these tags:
 
@@ -224,7 +224,9 @@ ci:
 4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
 5. **Tags:** protect the `dev-*`, `rc-*` and `v*.*.*` tag patterns (Settings → Rules → Rulesets → Tag targets) so only people allowed to deploy can push them.
 
-**Changing them:** `groma internal-ci` is the interface between these files and Groma. When Groma changes that command's inputs, change these workflows in the same release.
+**Changing them:** `groma-deploy internal-ci` is the interface between these files and Groma. When Groma changes that command's inputs, change these workflows in the same release. Groma releases made before `groma-deploy` existed (up to `v2.0.0`) have the same commands in `groma`; `install-groma` then installs that program under the name `groma-deploy`.
+
+The workflows pin `install-groma` and `runtime` to a commit of this repository. After changing either action, commit it first, then update the pins in a second commit, and merge without squashing so the pinned commit stays.
 
 ### Build-time configuration contract
 
