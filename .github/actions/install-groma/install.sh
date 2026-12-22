@@ -11,7 +11,17 @@ archive="groma-linux-$arch.tar.gz"
 ref="$GROMA_REF"
 # Resolve only published stable releases. Revision inputs remain supported so
 # validation and deployment jobs install exactly the same reviewed artifact.
-if [[ "$ref" == latest ]]; then
+# Only the reviewed, checksummed service-selection build may use this channel.
+selective=false
+case "${GITHUB_REPOSITORY:-}" in
+  lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezPlates|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
+    [[ "$GROMA_REPOSITORY" == Lamassau/groma ]]
+    selective=true ;;
+esac
+if [[ "$selective" == true ]]; then
+  ref=a0750d881ca37883857080d5511d1d4bbc5e2b53
+  tag="dev-$ref"
+elif [[ "$ref" == latest ]]; then
   if [[ "$ALLOW_LATEST" != true ]]; then
     echo "::error::This environment requires an exact stable Groma release"
     exit 1
@@ -32,13 +42,14 @@ else
   echo "::error::Groma ref must be a stable version or released commit (or latest in dev)"
   exit 1
 fi
-if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ "$selective" == false && ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "::error::No stable Groma release exists for $ref"
   exit 1
 fi
 gh api "repos/$GROMA_REPOSITORY/releases/tags/$tag" |
-  jq -e --arg tag "$tag" '.draft == false and .prerelease == false and .tag_name == $tag' >/dev/null
+  jq -e --arg tag "$tag" --argjson selective "$selective" '.draft == false and .prerelease == $selective and .tag_name == $tag'  >/dev/null
 ref=$(gh api "repos/$GROMA_REPOSITORY/commits/$tag" --jq '.sha')
+[[ "$selective" == false || "$ref" == a0750d881ca37883857080d5511d1d4bbc5e2b53 ]]
 [[ "$ref" =~ ^[a-f0-9]{40}$ ]]
 
 tmp=$(mktemp -d "$RUNNER_TEMP/groma-release.XXXXXX")

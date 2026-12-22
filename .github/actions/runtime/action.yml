@@ -15,6 +15,17 @@ runs:
         eval "$(ssh-agent -s)" >/dev/null
         trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
         export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
+        case "${GITHUB_REPOSITORY,,}" in
+          lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
+            [[ "$GROMA_TOOLKIT_REF" == a0750d881ca37883857080d5511d1d4bbc5e2b53 ]]
+            export GROMA_APP_IMAGES="ghcr.io/${GITHUB_REPOSITORY,,}-"
+            GROMA_APP_NAMES=$(python3 -I "$GITHUB_ACTION_PATH/catalog.py" "${GITHUB_REPOSITORY,,}")
+            export GROMA_APP_NAMES
+            export GROMA_FULL_APP=false
+            if [[ "$GITHUB_REF_NAME" =~ ^dev-latest-${GITHUB_SHA}-[0-9]+-[0-9]+-full$ ]]; then
+              export GROMA_FULL_APP=true
+            fi ;;
+        esac
         result=$(mktemp)
         trap 'rm -f "$result"; ssh-agent -k >/dev/null 2>&1 || true' EXIT
         if [[ "$OPERATION" == inventory ]]; then
