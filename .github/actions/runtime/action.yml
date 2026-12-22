@@ -1,0 +1,29 @@
+name: Deploy and capture service inventory
+description: Run Groma and report only the verified release's runtime metadata
+inputs:
+  operation:
+    required: true
+    description: Groma operation
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        OPERATION: ${{ inputs.operation }}
+      run: |
+        set -euo pipefail
+        eval "$(ssh-agent -s)" >/dev/null
+        trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+        export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
+        result=$(mktemp)
+        trap 'rm -f "$result"; ssh-agent -k >/dev/null 2>&1 || true' EXIT
+        if [[ "$OPERATION" == inventory ]]; then
+          [[ "$GITHUB_REF_NAME" =~ ^dev-inventory-${GITHUB_SHA}-[0-9]+$ ]]
+          GROMA_INPUT=$(jq -c '.build=false' <<< "$GROMA_INPUT") toolkit/bin/groma internal-ci plan > "$result"
+        else
+          toolkit/bin/groma internal-ci "$OPERATION" | tee "$result"
+        fi
+        case "${GITHUB_REPOSITORY,,}" in
+          lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
+            python3 -I "$GITHUB_ACTION_PATH/runtime.py" "$result" ;;
+        esac
