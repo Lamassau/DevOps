@@ -36,6 +36,8 @@ def affected(app, path):
         return {"api"}
     if app == "snotra":
         return {"ui"} if path.startswith("examples/") else {"api"} if path.startswith(("setup/", ".groma/")) else set(roots)
+    if app == "earn-deal" and path.startswith("backends/shared/"):
+        return set(roots)
     if path.startswith(("backends/", "workers/")):
         return {n for n,r in roots.items() if r.startswith(("backends/", "workers/"))}
     if path.startswith("frontends/"):

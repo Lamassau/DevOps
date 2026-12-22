@@ -18,6 +18,7 @@ class Releases(unittest.TestCase):
                 self.assertNotIn(name,("mysql","db","cache"))
         self.assertEqual(s.affected("ezmenu","backends/shared/src/a.ts"),
                          {"identity-service","commerce-service","restaurant-service","ezmeal-service"})
+        self.assertEqual(s.affected("earn-deal","backends/shared/load-secrets.mjs"),set(s.ROOTS["earn-deal"]))
         self.assertEqual(s.affected("earn-deal","frontends/earndeal_web/src/page.tsx"),{"earndeal-web"})
         self.assertEqual(s.affected("twtri","db/migrations/002.sql"),{"api"})
 
