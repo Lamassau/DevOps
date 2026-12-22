@@ -30,7 +30,7 @@ def guard(match):
     return body.replace('\n','\n    if: ${{ '+LABEL_EVENT+' }}\n',1)
 
 def apply(text):
-    text = re.sub(r'(Lamassau/DevOps/\.github/workflows/[\w.-]+@)(?:[0-9a-f]{40}|v0\.1\.1)\b',r'\g<1>v1',text)
+    text = re.sub(r'(Lamassau/DevOps/\.github/workflows/[\w.-]+@)v0\.1\.1\b',r'\g<1>v1',text)
     text = re.sub(r'^    runs-on: (.+)$',route,text,flags=re.M)
     text = text.replace('label the PR "self-hosted"', 'label the PR "lamassau-runners"')
     if '\n  pull_request:\n' not in text or LABEL_EVENT in text or 'anukur-ue583' in text:

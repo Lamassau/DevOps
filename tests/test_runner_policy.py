@@ -17,7 +17,10 @@ class RunnerPolicyTest(unittest.TestCase):
                     self.assertIn(policy['POOL'], line, path)
                     self.assertIn("|| 'ubuntu-", line, path)
                 if 'uses: Lamassau/DevOps/.github/workflows/' in line:
-                    self.assertTrue(line.endswith('@v1'), path)
+                    if 'templates/groma-app' in str(path) and 'reusable-groma-plan' not in line:
+                        self.assertRegex(line, r'@[a-f0-9]{40}$', path)
+                    else:
+                        self.assertTrue(line.endswith('@v1'), path)
 
     def test_preserve_triggers_and_job_conditions(self):
         source = """on:
