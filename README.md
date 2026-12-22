@@ -245,3 +245,9 @@ A service that needs a locally compiled base image may declare a single
 repository. The build job runs the script before registry login and uses the
 native Docker builder to consume the base image. Other services keep their
 standard multi-platform Buildx builds.
+
+### Redeploy existing GHCR images to dev
+
+For an app using the shared dev workflow with `require-branch: develop`, tag a commit on develop with `dev-latest-<full-commit-sha>` and push that tag. Publish each service to GHCR with both `latest` and the full commit SHA before deploying. The deployment checks that both tags point to the same digest for every service, then passes immutable references to Groma. A missing image or mismatched digest stops deployment. This operation requires no rebuild or Actions artifact storage and does not move registry tags.
+
+For images previously published by a `dev-groma-<first-12-sha-characters>` run, use `dev-reuse-<full-commit-sha>` to compare the commit and original release tags instead. The manual rollback action and staging and production promotions are unchanged.

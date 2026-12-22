@@ -147,11 +147,11 @@ jobs:
           if [[ "$status" != identical && "$status" != behind ]]; then
             echo "::error::$GITHUB_REF_NAME ($SHA) is not on $BRANCH; tag a commit on $BRANCH"; exit 1
           fi
-      - name: Select existing images only for a dev reuse tag
+      - name: Select existing images for dev-reuse and dev-latest tags
         id: mode
-        if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dev-reuse-')
+        if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/dev-reuse-') || startsWith(github.ref, 'refs/tags/dev-latest-'))
         run: |
-          [[ "$GITHUB_REF_NAME" == "dev-reuse-$GITHUB_SHA" ]] || exit 1
+          [[ "$GITHUB_REF_NAME" == "dev-reuse-$GITHUB_SHA" || "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]] || exit 1
           echo 'reuse=true' >> "$GITHUB_OUTPUT"
       - name: Record workspace revision
         id: workspace-revision
@@ -394,14 +394,21 @@ jobs:
         run: |
           set -euo pipefail
           services=$(jq -er 'select(type=="array" and length>0) | .[].service' <<< "$MATRIX")
+          source_tag="dev-groma-${GITHUB_SHA:0:12}"
+          if [[ "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]]; then
+            source_tag=latest
+          fi
           mkdir image-records
           while IFS= read -r service; do
             [[ "$service" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || exit 1
             image="ghcr.io/${GITHUB_REPOSITORY,,}-$service"
             digest=$(docker buildx imagetools inspect "$image:$GITHUB_SHA" | awk '$1=="Digest:" {print $2;}')
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
-            release=$(docker buildx imagetools inspect "$image:dev-groma-${GITHUB_SHA:0:12}" | awk '$1=="Digest:" {print $2;}')
-            [[ "$release" == "$digest" ]] || exit 1
+            release=$(docker buildx imagetools inspect "$image:$source_tag" | awk '$1=="Digest:" {print $2;}')
+            if [[ "$release" != "$digest" ]]; then
+              echo "::error::$image:$source_tag does not match commit $GITHUB_SHA"
+              exit 1
+            fi
             jq -n --arg service "$service" --arg image "$image@$digest" '{service:$service,image:$image}' > "image-records/$service.json"
           done <<< "$services"
       - uses: actions/download-artifact@v4
