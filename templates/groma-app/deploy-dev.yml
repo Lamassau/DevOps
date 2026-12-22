@@ -27,11 +27,9 @@ jobs:
       groma-ref: "${{ vars.GROMA_DEV_REF || vars.GROMA_REF || 'v2.0.0' }}"
       config-path: groma.yaml
       build: true
-      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY }}
+      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY || 'Lamassau/ideas-sync' }}
       workspace-ref: ${{ vars.GROMA_WORKSPACE_REF || 'main' }}
     secrets:
-      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
   deploy:
@@ -39,6 +37,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      deployments: read
       packages: write
     uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v1
     with:
@@ -47,28 +46,21 @@ jobs:
       expected-target: "${{ vars.GROMA_DEV_TARGET || '__GROMA_DEV_TARGET__' }}"
       groma-ref: "${{ vars.GROMA_DEV_REF || vars.GROMA_REF || 'v2.0.0' }}"
       config-path: groma.yaml
-      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY }}
+      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY || 'Lamassau/ideas-sync' }}
       workspace-ref: ${{ vars.GROMA_WORKSPACE_REF || 'main' }}
       build: true
       require-branch: develop
       image-tags: dev
       allow-risky: true # dev deploys a removed service or a storage change without asking
     secrets:
-      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
-      GROMA_VAULT_TOKEN: ${{ secrets.GROMA_VAULT_TOKEN }}
-      GROMA_VAULT_B64: ${{ secrets.GROMA_VAULT_B64 }}
-      GROMA_VAULT_KEY_FILE_B64: ${{ secrets.GROMA_VAULT_KEY_FILE_B64 }}
-      GROMA_VAULT_PASSWORD: ${{ secrets.GROMA_VAULT_PASSWORD }}
-      GROMA_VAULT_PASSWORD_FILE_B64: ${{ secrets.GROMA_VAULT_PASSWORD_FILE_B64 }}
-      BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
   rollback:
     if: ${{ (github.event_name != 'pull_request' || (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'lamassau-runners') && (github.event_name == 'workflow_dispatch') }}
     permissions:
       contents: read
       actions: read
+      deployments: read
       packages: write # required by the reusable workflow build job, which rollback skips
     uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v1
     with:
@@ -77,17 +69,9 @@ jobs:
       expected-target: "${{ vars.GROMA_DEV_TARGET || '__GROMA_DEV_TARGET__' }}"
       groma-ref: "${{ vars.GROMA_DEV_REF || vars.GROMA_REF || 'v2.0.0' }}"
       config-path: groma.yaml
-      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY }}
+      workspace-repository: ${{ vars.GROMA_WORKSPACE_REPOSITORY || 'Lamassau/ideas-sync' }}
       workspace-ref: ${{ vars.GROMA_WORKSPACE_REF || 'main' }}
       rollback: true
     secrets:
-      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
       IDEAS_SYNC_TOKEN: ${{ secrets.IDEAS_SYNC_TOKEN }}
-      GROMA_VAULT_TOKEN: ${{ secrets.GROMA_VAULT_TOKEN }}
-      GROMA_VAULT_B64: ${{ secrets.GROMA_VAULT_B64 }}
-      GROMA_VAULT_KEY_FILE_B64: ${{ secrets.GROMA_VAULT_KEY_FILE_B64 }}
-      GROMA_VAULT_PASSWORD: ${{ secrets.GROMA_VAULT_PASSWORD }}
-      GROMA_VAULT_PASSWORD_FILE_B64: ${{ secrets.GROMA_VAULT_PASSWORD_FILE_B64 }}
-      BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}

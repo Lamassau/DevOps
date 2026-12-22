@@ -157,11 +157,9 @@ The deploy workflow optionally checks out a private workspace (inputs `workspace
 
 - Repository secret (read-only checkout): `IDEAS_SYNC_TOKEN` for a private workspace. Public Groma releases use the caller’s built-in GitHub token. Private Groma releases require the caller’s read-only `GROMA_TOKEN`.
 - Environment secrets: `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` (or `KUBECONFIG` for legacy Kubernetes targets).
-- KeePassXC: set environment variables `GROMA_VAULT_REPOSITORY`, `GROMA_VAULT_REF`, `GROMA_VAULT_FILE` and environment secret `GROMA_VAULT_TOKEN`; alternatively provide the encrypted database via `GROMA_VAULT_B64` if it fits GitHub's secret size limit. Supply `GROMA_VAULT_PASSWORD`, or base64-encoded password file `GROMA_VAULT_PASSWORD_FILE_B64`, and optionally a key file `GROMA_VAULT_KEY_FILE_B64`. A key-only database can omit the password. Keep key files separate from the encrypted database.
-- Bitwarden: set environment secret `BWS_ACCESS_TOKEN`, and environment variables `BWS_VERSION` and `BWS_SHA256` for the reviewed official Linux CLI release ZIP (see [Bitwarden CLI](https://bitwarden.com/help/secrets-manager-cli/)). The downloaded binary is digest-verified before use.
-- The provider-aware CI contract resolves and provisions only after verifying the reviewed Compose target and storage plan. The vault files are private temporary files, not artifacts. Production requires the environment approval policy and pinned images; ordinary builds and PR workflows do not receive remote vault credentials.
-
-Groma apps deploy only from CI; `groma deploy` and `groma rollback` refuse to run on a laptop. The same Groma provider settings still accept a locally accessible vault for `groma up`.
+- Each caller configures its own dev, staging and production environments. Use `GROMA_RUNTIME_<LOGICAL_NAME>` environment secrets, uppercase with hyphens replaced by underscores. Map them explicitly in the app overlay using the `github-environment` provider of type `environment`. Extend both deployment allowlists when introducing a new name.
+- Only the deploy step receives matching runtime values. PRs validate the workspace contract without SSH. Promotion planning uses the target environment’s dedicated read-only `PLAN_SSH_PRIVATE_KEY` and `PLAN_SSH_KNOWN_HOSTS` for source and target. Production reviewers gate planning and deployment separately. Rollbacks use current host files and target SSH credentials.
+- Keep KeePassXC local. Never put deployment keys or runtime secrets at repository or organization scope.
 
 ## Groma workflows
 
@@ -230,15 +228,6 @@ ci:
 
 The deployment workflow validates the selected environment using the pinned
 workspace revision before it changes anything.
-
-Numbered dev/stage environments select the same environment-family vault by
-default but use distinct `apps/<app>/<environment>/...` entries. When the
-reviewed private workspace names a `keepassxc:` SSH key, the deploy step loads
-it into an isolated agent (with an optional vault-backed passphrase);
-`SSH_KNOWN_HOSTS` remains required. `SSH_PRIVATE_KEY` is an alternative for
-hosts without a vault key reference. Enki is optional; `ENKI_URL` and
-`ENKI_OVERRIDES` are optional environment variables and its scoped credentials
-can be read from the environment vault.
 
 A service that needs a locally compiled base image may declare a single
 `linux/amd64` platform and include `scripts/groma-build/<service>.sh` in its

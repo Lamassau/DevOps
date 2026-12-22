@@ -48,11 +48,35 @@ on:
       GROMA_TOKEN:
         description: Optional read-only token for a private Groma repository; public releases use the caller token
         required: false
-      SSH_PRIVATE_KEY:
-        description: Deploy key; when the source is a Compose host, it must reach the source host too
-        required: false
-      SSH_KNOWN_HOSTS:
-        required: false
+      # Supplied by the job environment. Callers must not forward these keys.
+      SSH_PRIVATE_KEY: {required: false}
+      SSH_KNOWN_HOSTS: {required: false}
+      PLAN_SSH_PRIVATE_KEY: {required: false}
+      PLAN_SSH_KNOWN_HOSTS: {required: false}
+      GROMA_RUNTIME_ACTIVITIES_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_AUTH_SECRET: {required: false}
+      GROMA_RUNTIME_COMMERCE_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_CRON_SECRET: {required: false}
+      GROMA_RUNTIME_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_DB_ROOT_PASSWORD: {required: false}
+      GROMA_RUNTIME_ENCRYPTION_KEY: {required: false}
+      GROMA_RUNTIME_EZMEAL_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_FAMILY_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_FEUD_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_FOOTBALL_DATA_KEY: {required: false}
+      GROMA_RUNTIME_FOOTBALL_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_IDENTITY_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_INGESTION_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_JWT_PRIVATE_KEY: {required: false}
+      GROMA_RUNTIME_JWT_PUBLIC_KEY: {required: false}
+      GROMA_RUNTIME_JWT_SECRET: {required: false}
+      GROMA_RUNTIME_NATSTAT_API_KEY: {required: false}
+      GROMA_RUNTIME_REDIS_PASSWORD: {required: false}
+      GROMA_RUNTIME_RESTAURANT_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_REWARDS_DB_PASSWORD: {required: false}
+      GROMA_RUNTIME_SERVICE_TOKEN: {required: false}
+      GROMA_RUNTIME_SESSION_SECRET: {required: false}
+      GROMA_RUNTIME_SIGNING_KEY: {required: false}
       KUBECONFIG:
         description: Kubeconfig for a Kubernetes target; its context must match to-target
         required: false
@@ -63,7 +87,31 @@ concurrency:
   group: groma-${{ github.repository }}-${{ inputs.to-target }}-${{ inputs.to }}-${{ inputs.config-path }}
   cancel-in-progress: false
 jobs:
+  policy:
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      deployments: read
+      contents: read
+    steps:
+      - name: Verify the environment before GitHub can implicitly create it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.to }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            dev|staging|production) ;;
+            *) echo "::error::Unknown deployment environment"; exit 1 ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/environments/$TARGET" |
+            jq -e --arg target "$TARGET" '.name == $target and
+              ($target != "production" or any(.protection_rules[];
+                .type == "required_reviewers" and (.reviewers | length > 0)))' >/dev/null
   plan:
+    needs: policy
+    environment: ${{ inputs.to }}
     runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
@@ -112,8 +160,8 @@ jobs:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
-          GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          GROMA_SSH_KEY: ${{ secrets.PLAN_SSH_PRIVATE_KEY }}
+          GROMA_KNOWN_HOSTS: ${{ secrets.PLAN_SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
       - uses: docker/login-action@v3
         if: inputs.require-branch != ''
@@ -202,11 +250,46 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Select only runtime keys consumed by this app
+        id: runtime
+        working-directory: app
+        env:
+          TARGET: ${{ inputs.to }}
+        run: |
+          set -euo pipefail
+          keys=$(../toolkit/bin/groma secret describe --env "$TARGET" |
+            jq -ce '[.secrets[] | if .provider == "github-environment" and .type == "environment"
+              then .name else error("missing GitHub Environment mapping") end]')
+          echo "keys=$keys" >> "$GITHUB_OUTPUT"
       - name: Deploy the approved images and verify public endpoints
         uses: Lamassau/DevOps/.github/actions/runtime@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           operation: deploy
         env:
+          GROMA_RUNTIME_ACTIVITIES_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'activities-db-password') && secrets.GROMA_RUNTIME_ACTIVITIES_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_AUTH_SECRET: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'auth-secret') && secrets.GROMA_RUNTIME_AUTH_SECRET || '' }}
+          GROMA_RUNTIME_COMMERCE_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'commerce-db-password') && secrets.GROMA_RUNTIME_COMMERCE_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_CRON_SECRET: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'cron-secret') && secrets.GROMA_RUNTIME_CRON_SECRET || '' }}
+          GROMA_RUNTIME_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'db-password') && secrets.GROMA_RUNTIME_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_DB_ROOT_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'db-root-password') && secrets.GROMA_RUNTIME_DB_ROOT_PASSWORD || '' }}
+          GROMA_RUNTIME_ENCRYPTION_KEY: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'encryption-key') && secrets.GROMA_RUNTIME_ENCRYPTION_KEY || '' }}
+          GROMA_RUNTIME_EZMEAL_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'ezmeal-db-password') && secrets.GROMA_RUNTIME_EZMEAL_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_FAMILY_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'family-db-password') && secrets.GROMA_RUNTIME_FAMILY_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_FEUD_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'feud-db-password') && secrets.GROMA_RUNTIME_FEUD_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_FOOTBALL_DATA_KEY: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'football-data-key') && secrets.GROMA_RUNTIME_FOOTBALL_DATA_KEY || '' }}
+          GROMA_RUNTIME_FOOTBALL_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'football-db-password') && secrets.GROMA_RUNTIME_FOOTBALL_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_IDENTITY_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'identity-db-password') && secrets.GROMA_RUNTIME_IDENTITY_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_INGESTION_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'ingestion-db-password') && secrets.GROMA_RUNTIME_INGESTION_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_JWT_PRIVATE_KEY: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'jwt-private-key') && secrets.GROMA_RUNTIME_JWT_PRIVATE_KEY || '' }}
+          GROMA_RUNTIME_JWT_PUBLIC_KEY: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'jwt-public-key') && secrets.GROMA_RUNTIME_JWT_PUBLIC_KEY || '' }}
+          GROMA_RUNTIME_JWT_SECRET: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'jwt-secret') && secrets.GROMA_RUNTIME_JWT_SECRET || '' }}
+          GROMA_RUNTIME_NATSTAT_API_KEY: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'natstat-api-key') && secrets.GROMA_RUNTIME_NATSTAT_API_KEY || '' }}
+          GROMA_RUNTIME_REDIS_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'redis-password') && secrets.GROMA_RUNTIME_REDIS_PASSWORD || '' }}
+          GROMA_RUNTIME_RESTAURANT_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'restaurant-db-password') && secrets.GROMA_RUNTIME_RESTAURANT_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_REWARDS_DB_PASSWORD: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'rewards-db-password') && secrets.GROMA_RUNTIME_REWARDS_DB_PASSWORD || '' }}
+          GROMA_RUNTIME_SERVICE_TOKEN: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'service-token') && secrets.GROMA_RUNTIME_SERVICE_TOKEN || '' }}
+          GROMA_RUNTIME_SESSION_SECRET: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'session-secret') && secrets.GROMA_RUNTIME_SESSION_SECRET || '' }}
+          GROMA_RUNTIME_SIGNING_KEY: ${{ contains(fromJSON(steps.runtime.outputs.keys || '[]'), 'signing-key') && secrets.GROMA_RUNTIME_SIGNING_KEY || '' }}
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
           GROMA_INPUT: ${{ toJSON(inputs) }}

@@ -21,6 +21,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      deployments: read
       packages: write
     uses: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@v1
     with:
@@ -33,14 +34,13 @@ jobs:
       require-branch: main
       image-tags: production
     secrets:
-      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
   rollback:
     if: github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       actions: read
+      deployments: read
       packages: write # required by the reusable workflow build job, which rollback skips
     uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v1
     with:
@@ -51,6 +51,4 @@ jobs:
       config-path: groma.yaml
       rollback: true
     secrets:
-      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       GROMA_TOKEN: ${{ secrets.GROMA_TOKEN }}
