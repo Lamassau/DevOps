@@ -1,6 +1,6 @@
 name: Reusable Groma plan
 # Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
-# and calls `groma internal-ci`; keep it in step with that command's inputs.
+# and calls `groma-deploy internal-ci`; keep it in step with that command's inputs.
 # Shows on a pull request what deploying its branch would change on an
 # environment: the same plan `groma plan --env ENV` prints, posted as one
 # comment that is updated on every push. It reads the target and changes nothing.
@@ -76,9 +76,9 @@ jobs:
         with:
           path: app
           persist-credentials: false
-      - name: Install verified Groma binary
+      - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -106,13 +106,13 @@ jobs:
           set -euo pipefail
           export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
           if [[ -n "$GROMA_PIPELINE_WORKSPACE" ]]; then
-            toolkit/bin/groma internal-ci contract > "$RUNNER_TEMP/groma-plan.json"
+            toolkit/bin/groma-deploy internal-ci contract > "$RUNNER_TEMP/groma-plan.json"
             {
               printf '### Groma deployment contract\n\n'
               printf 'The target, overlays and build definitions passed validation. No SSH session was opened.\n'
             } > "$RUNNER_TEMP/groma-plan.md"
           else
-            toolkit/bin/groma internal-ci plan > "$RUNNER_TEMP/groma-plan.json"
+            toolkit/bin/groma-deploy internal-ci plan > "$RUNNER_TEMP/groma-plan.json"
           fi
         env:
           APP_ROOT: ${{ github.workspace }}/app

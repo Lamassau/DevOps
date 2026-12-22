@@ -1,7 +1,7 @@
 name: Reusable Groma build and deploy
 # With rollback: true it puts back the previous release instead (see the rollback job).
 # Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
-# and calls `groma internal-ci`; keep it in step with that command's inputs.
+# and calls `groma-deploy internal-ci`; keep it in step with that command's inputs.
 on:
   workflow_call:
     outputs:
@@ -128,9 +128,9 @@ jobs:
           path: app
           fetch-depth: ${{ github.ref == 'refs/heads/develop' && '0' || '1' }}
           persist-credentials: false
-      - name: Install verified Groma binary
+      - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -211,12 +211,12 @@ jobs:
         env:
           GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
           DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment }}
-        run: ../toolkit/bin/groma config validate --env "$DEPLOYMENT_ENVIRONMENT"
+        run: ../toolkit/bin/groma-deploy config validate --env "$DEPLOYMENT_ENVIRONMENT"
       - name: Validate build definitions and target
         id: contract
         run: |
           export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
-          toolkit/bin/groma internal-ci contract
+          toolkit/bin/groma-deploy internal-ci contract
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
@@ -462,9 +462,9 @@ jobs:
         with:
           path: app
           persist-credentials: false
-      - name: Install verified Groma binary
+      - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.validate.outputs.toolkit_ref }}
@@ -589,7 +589,7 @@ jobs:
           test -x "$dir/bws"
           echo "$dir" >> "$GITHUB_PATH"
       - name: Deploy pinned images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/runtime@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           operation: ${{ startsWith(github.ref, 'refs/tags/dev-inventory-') && 'inventory' || 'deploy' }}
         env:
@@ -623,9 +623,9 @@ jobs:
         with:
           path: app
           persist-credentials: false
-      - name: Install verified Groma binary
+      - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -701,7 +701,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Roll back and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/runtime@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
         with:
           operation: rollback
         env:
