@@ -17,6 +17,8 @@ def route(match):
         expr = f"matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || ({expr})"
     if 'matrix.platformsText' in value:
         expr = f"contains(matrix.platformsText, 'arm64') && 'ubuntu-24.04' || ({expr})"
+    if "needs.validate.outputs.registry" in value:
+        expr = expr.replace("contains(matrix.platformsText, 'arm64')", "(needs.validate.outputs.registry == 'true' || contains(matrix.platformsText, 'arm64'))")
     return '    runs-on: ${{ '+expr+' }}'
 
 def guard(match):

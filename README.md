@@ -246,8 +246,11 @@ repository. The build job runs the script before registry login and uses the
 native Docker builder to consume the base image. Other services keep their
 standard multi-platform Buildx builds.
 
-### Redeploy existing GHCR images to dev
+### Ideas-sync dev releases
 
-For an app using the shared dev workflow with `require-branch: develop`, tag a commit on develop with `dev-latest-<full-commit-sha>` and push that tag. Publish each service to GHCR with both `latest` and the full commit SHA before deploying. The deployment checks that both tags point to the same digest for every service, then passes immutable references to Groma. A missing image or mismatched digest stops deployment. This operation requires no rebuild or Actions artifact storage and does not move registry tags.
+The seven Ideas-sync apps use the shared v1 workflow. Normal dev release tags on the current develop commit build on GitHub-hosted runners. After all builds succeed, the publication job checks the commit and release digests for every service before tagging existing manifests as `latest`. The deploy job reads `latest`, checks it against the requested commit, and passes the exact digests to Groma. A mismatch stops deployment. A partial registry update can be repaired by rerunning the publication job against the same develop head.
 
-For images previously published by a `dev-groma-<first-12-sha-characters>` run, use `dev-reuse-<full-commit-sha>` to compare the commit and original release tags instead. The manual rollback action and staging and production promotions are unchanged.
+* To redeploy, open the most recent successful dev release for the current commit in GitHub Actions and rerun only the `deploy / deploy` job. The Dev workflow's manual Run workflow button performs a rollback.
+* A `dev-latest-<full-commit-sha>` or `dev-reuse-<full-commit-sha>` tag deploys existing latest images without building or publishing.
+* A `dev-publish-latest-<full-commit-sha>` tag seeds latest from existing `dev-groma-<first-12-sha-characters>` images without building or deploying. Each service must already have a matching full SHA tag.
+* Only dev releases use this policy. Promotion and rollback continue to use the previously selected releases.

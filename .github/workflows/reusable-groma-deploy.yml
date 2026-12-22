@@ -106,6 +106,9 @@ jobs:
       actions: read
     outputs:
       reuse: ${{ steps.mode.outputs.reuse }}
+      registry: ${{ steps.mode.outputs.registry }}
+      publish: ${{ steps.mode.outputs.publish }}
+      only: ${{ steps.mode.outputs.only }}
       matrix: ${{ steps.contract.outputs.matrix }}
       project: ${{ steps.contract.outputs.project }}
       toolkit_ref: ${{ steps.groma.outputs.revision }}
@@ -147,12 +150,31 @@ jobs:
           if [[ "$status" != identical && "$status" != behind ]]; then
             echo "::error::$GITHUB_REF_NAME ($SHA) is not on $BRANCH; tag a commit on $BRANCH"; exit 1
           fi
-      - name: Select existing images for dev-reuse and dev-latest tags
+      - name: Select dev image source
         id: mode
-        if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/dev-reuse-') || startsWith(github.ref, 'refs/tags/dev-latest-'))
+        if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dev-')
         run: |
-          [[ "$GITHUB_REF_NAME" == "dev-reuse-$GITHUB_SHA" || "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]] || exit 1
-          echo 'reuse=true' >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          case "${GITHUB_REPOSITORY,,}" in
+            lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
+              echo 'registry=true' >> "$GITHUB_OUTPUT" ;;
+            *)
+              case "$GITHUB_REF_NAME" in
+                dev-latest-*|dev-reuse-*) ;;
+                *) exit 0 ;;
+              esac ;;
+          esac
+          case "$GITHUB_REF_NAME" in
+            dev-publish-latest-*)
+              [[ "$GITHUB_REF_NAME" == "dev-publish-latest-$GITHUB_SHA" ]]
+              echo 'only=true' >> "$GITHUB_OUTPUT"
+              echo 'reuse=true' >> "$GITHUB_OUTPUT"
+              echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
+            dev-latest-*|dev-reuse-*)
+              [[ "$GITHUB_REF_NAME" == "dev-reuse-$GITHUB_SHA" || "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]]
+              echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
+          esac
       - name: Record workspace revision
         id: workspace-revision
         if: inputs.workspace-repository != ''
@@ -192,7 +214,7 @@ jobs:
   build:
     needs: validate
     if: inputs.build && needs.validate.outputs.reuse != 'true'
-    runs-on: ${{ contains(matrix.platformsText, 'arm64') && 'ubuntu-24.04' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
+    runs-on: ${{ (needs.validate.outputs.registry == 'true' || contains(matrix.platformsText, 'arm64')) && 'ubuntu-24.04' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -343,14 +365,64 @@ jobs:
           mkdir -p image-records
           jq -n --arg service "$SERVICE" --arg image "$IMAGE@$DIGEST" '{service:$service,image:$image}' > "image-records/$SERVICE.json"
       - uses: actions/upload-artifact@v4
+        if: needs.validate.outputs.registry != 'true'
         with:
           name: groma-image-${{ inputs.environment }}-${{ needs.validate.outputs.project }}-${{ matrix.service }}
           path: image-records/*.json
           retention-days: 1
-  deploy:
+  publish-latest:
     needs: [validate, build]
-    # Reuse resolves the validated service matrix from GHCR in the deploy job.
-    if: ${{ !cancelled() && !inputs.rollback && needs.validate.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped' && (!inputs.build || needs.validate.outputs.reuse == 'true')) }}
+    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.validate.outputs.publish == 'true' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.validate.outputs.only == 'true')) }}
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish verified manifests to latest
+        env:
+          MATRIX: ${{ needs.validate.outputs.matrix }}
+          GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ needs.validate.outputs.only }}
+        run: |
+          set -euo pipefail
+          source_tag="$GITHUB_REF_NAME"
+          if [[ "$ONLY" == true ]]; then source_tag="dev-groma-${GITHUB_SHA:0:12}"; fi
+          digest_of() {
+            docker buildx imagetools inspect "$1" | awk '$1=="Digest:" {print $2}'
+          }
+          services=$(jq -er 'select(type=="array" and length>0) | .[].service' <<< "$MATRIX")
+          declare -A images
+          while IFS= read -r service; do
+            [[ "$service" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$service"
+            digest=$(digest_of "$image:$GITHUB_SHA")
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            release=$(digest_of "$image:$source_tag")
+            [[ "$digest" == "$release" ]] || { echo "::error::$service release digest mismatch"; exit 1; }
+            images[$image]=$digest
+          done <<< "$services"
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/develop" --jq .sha)
+          [[ "$head" == "$GITHUB_SHA" ]] || { echo "::error::Refusing to overwrite latest from an older commit"; exit 1; }
+          for image in "${!images[@]}"; do
+            digest=${images[$image]}
+            docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image@$digest"
+            published=$(digest_of "$image:latest")
+            [[ "$published" == "$digest" ]] || exit 1
+            echo "$image:latest @ $digest" >> "$GITHUB_STEP_SUMMARY"
+          done
+  deploy:
+    needs: [validate, build, publish-latest]
+    if: >-
+      ${{ !cancelled() && !inputs.rollback && needs.validate.result == 'success' &&
+          needs.validate.outputs.only != 'true' &&
+          (needs.validate.outputs.publish != 'true' || needs.publish-latest.result == 'success') &&
+          (needs.build.result == 'success' || (needs.build.result == 'skipped' && (!inputs.build || needs.validate.outputs.reuse == 'true'))) }}
     runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     environment: ${{ inputs.environment }}
@@ -382,20 +454,21 @@ jobs:
           token: ${{ secrets.IDEAS_SYNC_TOKEN }}
           persist-credentials: false
       - uses: docker/login-action@v3
-        if: needs.validate.outputs.reuse == 'true'
+        if: needs.validate.outputs.registry == 'true' || needs.validate.outputs.reuse == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Pin existing dev images from the tagged commit
-        if: needs.validate.outputs.reuse == 'true'
+        if: needs.validate.outputs.registry == 'true' || needs.validate.outputs.reuse == 'true'
         env:
           MATRIX: ${{ needs.validate.outputs.matrix }}
+          REGISTRY: ${{ needs.validate.outputs.registry }}
         run: |
           set -euo pipefail
           services=$(jq -er 'select(type=="array" and length>0) | .[].service' <<< "$MATRIX")
           source_tag="dev-groma-${GITHUB_SHA:0:12}"
-          if [[ "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]]; then
+          if [[ "$REGISTRY" == true || "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]]; then
             source_tag=latest
           fi
           mkdir image-records
@@ -412,7 +485,7 @@ jobs:
             jq -n --arg service "$service" --arg image "$image@$digest" '{service:$service,image:$image}' > "image-records/$service.json"
           done <<< "$services"
       - uses: actions/download-artifact@v4
-        if: inputs.build && needs.validate.outputs.reuse != 'true'
+        if: inputs.build && needs.validate.outputs.registry != 'true' && needs.validate.outputs.reuse != 'true'
         with:
           pattern: groma-image-${{ inputs.environment }}-${{ needs.validate.outputs.project }}-*
           path: image-records
