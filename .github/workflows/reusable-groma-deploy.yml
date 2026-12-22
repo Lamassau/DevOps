@@ -4,6 +4,13 @@ name: Reusable Groma build and deploy
 # and calls `groma internal-ci`; keep it in step with that command's inputs.
 on:
   workflow_call:
+    outputs:
+      matrix:
+        description: Validated application inventory
+        value: ${{ jobs.validate.outputs.matrix }}
+      selected:
+        description: Application services selected for publication
+        value: ${{ jobs.validate.outputs.selected }}
     inputs:
       environment:
         description: dev, staging or production; production must have required reviewers
@@ -110,6 +117,7 @@ jobs:
       publish: ${{ steps.mode.outputs.publish }}
       only: ${{ steps.mode.outputs.only }}
       matrix: ${{ steps.contract.outputs.matrix }}
+      selected: ${{ steps.delta.outputs.selected }}
       project: ${{ steps.contract.outputs.project }}
       toolkit_ref: ${{ steps.groma.outputs.revision }}
       toolkit_checksum: ${{ steps.groma.outputs.checksum }}
@@ -118,10 +126,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: app
+          fetch-depth: ${{ github.ref == 'refs/heads/develop' && '0' || '1' }}
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -152,7 +161,7 @@ jobs:
           fi
       - name: Select dev image source
         id: mode
-        if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dev-')
+        if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/dev-'))
         run: |
           set -euo pipefail
           case "${GITHUB_REPOSITORY,,}" in
@@ -165,6 +174,8 @@ jobs:
               esac ;;
           esac
           case "$GITHUB_REF_NAME" in
+            develop)
+              echo 'only=true' >> "$GITHUB_OUTPUT" ;;
             dev-inventory-*)
               [[ "$GITHUB_REF_NAME" =~ ^dev-inventory-${GITHUB_SHA}-[0-9]+$ ]]
               echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
@@ -175,12 +186,12 @@ jobs:
               echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
             dev-latest-"$GITHUB_SHA"-*)
               # Distinct tags allow repeated deployment of one immutable publication.
-              [[ "$GITHUB_REF_NAME" =~ ^dev-latest-${GITHUB_SHA}-[0-9]+-[0-9]+$ ]]
+              [[ "$GITHUB_REF_NAME" =~ ^dev-latest-${GITHUB_SHA}-[0-9]+-[0-9]+(-full)?$ ]]
               echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
             dev-latest-*|dev-reuse-*)
               [[ "$GITHUB_REF_NAME" == "dev-reuse-$GITHUB_SHA" || "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]]
               echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
-            *) echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
           esac
       - name: Record workspace revision
         id: workspace-revision
@@ -211,6 +222,14 @@ jobs:
           GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
+      - name: Select affected service builds
+        id: delta
+        if: github.ref == 'refs/heads/develop' && steps.mode.outputs.registry == 'true'
+        uses: Lamassau/DevOps/.github/actions/services@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        env:
+          MATRIX: ${{ steps.contract.outputs.matrix }}
+        with:
+          operation: plan
       - name: Require production approval policy
         if: inputs.environment == 'production' || inputs.environment == 'prod'
         env:
@@ -220,7 +239,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
   build:
     needs: validate
-    if: inputs.build && needs.validate.outputs.reuse != 'true'
+    if: inputs.build && needs.validate.outputs.reuse != 'true' && needs.validate.outputs.selected != '[]'
     runs-on: ${{ (needs.validate.outputs.registry == 'true' || contains(matrix.platformsText, 'arm64')) && 'ubuntu-24.04' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
     timeout-minutes: 45
     permissions:
@@ -229,7 +248,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.validate.outputs.matrix) }}
+        include: ${{ fromJSON(needs.validate.outputs.selected || needs.validate.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -294,7 +313,7 @@ jobs:
         id: coordinates
         env:
           SERVICE: ${{ matrix.service }}
-          EXTRA_TAGS: ${{ inputs.image-tags }}
+          EXTRA_TAGS: ${{ github.ref != 'refs/heads/develop' && inputs.image-tags || '' }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}-${SERVICE}"
@@ -327,6 +346,7 @@ jobs:
           tags: ${{ steps.coordinates.outputs.tags }}
           # Promotion to staging and production checks this commit is on main.
           labels: |
+            org.opencontainers.image.version=${{ matrix.version || github.sha }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - name: Build and publish the native image with Podman
@@ -444,7 +464,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.validate.outputs.toolkit_ref }}
@@ -569,7 +589,7 @@ jobs:
           test -x "$dir/bws"
           echo "$dir" >> "$GITHUB_PATH"
       - name: Deploy pinned images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@81dc5668159aaeec86d13c8aedaf8df0352ac493
+        uses: Lamassau/DevOps/.github/actions/runtime@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           operation: ${{ startsWith(github.ref, 'refs/tags/dev-inventory-') && 'inventory' || 'deploy' }}
         env:
@@ -605,7 +625,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -681,7 +701,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Roll back and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@81dc5668159aaeec86d13c8aedaf8df0352ac493
+        uses: Lamassau/DevOps/.github/actions/runtime@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           operation: rollback
         env:

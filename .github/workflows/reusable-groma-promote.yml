@@ -83,7 +83,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -183,7 +183,7 @@ jobs:
           persist-credentials: false
       - name: Install verified Groma binary
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@v0.1.1
+        uses: Lamassau/DevOps/.github/actions/install-groma@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.plan.outputs.toolkit_ref }}
@@ -203,7 +203,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Deploy the approved images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@81dc5668159aaeec86d13c8aedaf8df0352ac493
+        uses: Lamassau/DevOps/.github/actions/runtime@a48f5086676a2a91ae083ef5c341d639f0def8e9
         with:
           operation: deploy
         env:
@@ -238,7 +238,8 @@ jobs:
         run: |
           set -euo pipefail
           read -ra tags <<< "$EXTRA_TAGS"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tags+=("$GITHUB_REF_NAME"); fi
+          # App version tags cannot overwrite independent service versions.
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != v[0-9]* ]]; then tags+=("$GITHUB_REF_NAME"); fi
           [[ ${#tags[@]} -gt 0 ]] || exit 0
           own="ghcr.io/${GITHUB_REPOSITORY,,}-"
           while IFS= read -r image; do
