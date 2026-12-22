@@ -239,7 +239,17 @@ jobs:
           set -euo pipefail
           read -ra tags <<< "$EXTRA_TAGS"
           # App version tags cannot overwrite independent service versions.
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != v[0-9]* ]]; then tags+=("$GITHUB_REF_NAME"); fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            case "${GITHUB_REPOSITORY,,}" in
+              lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
+                if [[ "$GITHUB_REF_NAME" == v[0-9]* ]]; then
+                  tags+=("app-$GITHUB_REF_NAME")
+                else
+                  tags+=("$GITHUB_REF_NAME")
+                fi ;;
+              *) tags+=("$GITHUB_REF_NAME") ;;
+            esac
+          fi
           [[ ${#tags[@]} -gt 0 ]] || exit 0
           own="ghcr.io/${GITHUB_REPOSITORY,,}-"
           while IFS= read -r image; do
