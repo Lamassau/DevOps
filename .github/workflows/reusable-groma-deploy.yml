@@ -170,6 +170,10 @@ jobs:
               echo 'only=true' >> "$GITHUB_OUTPUT"
               echo 'reuse=true' >> "$GITHUB_OUTPUT"
               echo 'publish=true' >> "$GITHUB_OUTPUT" ;;
+            dev-latest-"$GITHUB_SHA"-*)
+              # Distinct tags allow repeated deployment of one immutable publication.
+              [[ "$GITHUB_REF_NAME" =~ ^dev-latest-${GITHUB_SHA}-[0-9]+-[0-9]+$ ]]
+              echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
             dev-latest-*|dev-reuse-*)
               [[ "$GITHUB_REF_NAME" == "dev-reuse-$GITHUB_SHA" || "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]]
               echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
@@ -468,7 +472,7 @@ jobs:
           set -euo pipefail
           services=$(jq -er 'select(type=="array" and length>0) | .[].service' <<< "$MATRIX")
           source_tag="dev-groma-${GITHUB_SHA:0:12}"
-          if [[ "$REGISTRY" == true || "$GITHUB_REF_NAME" == "dev-latest-$GITHUB_SHA" ]]; then
+          if [[ "$REGISTRY" == true || "$GITHUB_REF_NAME" == dev-latest-* ]]; then
             source_tag=latest
           fi
           mkdir image-records
