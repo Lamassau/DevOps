@@ -105,6 +105,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      reuse: ${{ steps.mode.outputs.reuse }}
       matrix: ${{ steps.contract.outputs.matrix }}
       project: ${{ steps.contract.outputs.project }}
       toolkit_ref: ${{ steps.groma.outputs.revision }}
@@ -146,6 +147,12 @@ jobs:
           if [[ "$status" != identical && "$status" != behind ]]; then
             echo "::error::$GITHUB_REF_NAME ($SHA) is not on $BRANCH; tag a commit on $BRANCH"; exit 1
           fi
+      - name: Select existing images only for a dev reuse tag
+        id: mode
+        if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/dev-reuse-')
+        run: |
+          [[ "$GITHUB_REF_NAME" == "dev-reuse-$GITHUB_SHA" ]] || exit 1
+          echo 'reuse=true' >> "$GITHUB_OUTPUT"
       - name: Record workspace revision
         id: workspace-revision
         if: inputs.workspace-repository != ''
@@ -184,7 +191,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
   build:
     needs: validate
-    if: inputs.build
+    if: inputs.build && needs.validate.outputs.reuse != 'true'
     runs-on: ${{ contains(matrix.platformsText, 'arm64') && 'ubuntu-24.04' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
     timeout-minutes: 45
     permissions:
@@ -342,14 +349,15 @@ jobs:
           retention-days: 1
   deploy:
     needs: [validate, build]
-    # Runs after a successful build, or straight after validation when build is false.
-    if: ${{ !cancelled() && !inputs.rollback && needs.validate.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped' && !inputs.build) }}
+    # Reuse resolves the validated service matrix from GHCR in the deploy job.
+    if: ${{ !cancelled() && !inputs.rollback && needs.validate.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped' && (!inputs.build || needs.validate.outputs.reuse == 'true')) }}
     runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
       actions: read
+      packages: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -373,8 +381,31 @@ jobs:
           path: workspace
           token: ${{ secrets.IDEAS_SYNC_TOKEN }}
           persist-credentials: false
+      - uses: docker/login-action@v3
+        if: needs.validate.outputs.reuse == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Pin existing dev images from the tagged commit
+        if: needs.validate.outputs.reuse == 'true'
+        env:
+          MATRIX: ${{ needs.validate.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          services=$(jq -er 'select(type=="array" and length>0) | .[].service' <<< "$MATRIX")
+          mkdir image-records
+          while IFS= read -r service; do
+            [[ "$service" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || exit 1
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$service"
+            digest=$(docker buildx imagetools inspect "$image:$GITHUB_SHA" | awk '$1=="Digest:" {print $2;}')
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+            release=$(docker buildx imagetools inspect "$image:dev-groma-${GITHUB_SHA:0:12}" | awk '$1=="Digest:" {print $2;}')
+            [[ "$release" == "$digest" ]] || exit 1
+            jq -n --arg service "$service" --arg image "$image@$digest" '{service:$service,image:$image}' > "image-records/$service.json"
+          done <<< "$services"
       - uses: actions/download-artifact@v4
-        if: inputs.build
+        if: inputs.build && needs.validate.outputs.reuse != 'true'
         with:
           pattern: groma-image-${{ inputs.environment }}-${{ needs.validate.outputs.project }}-*
           path: image-records
