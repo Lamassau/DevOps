@@ -225,7 +225,7 @@ jobs:
       - name: Select affected service builds
         id: delta
         if: github.ref == 'refs/heads/develop' && steps.mode.outputs.registry == 'true'
-        uses: Lamassau/DevOps/.github/actions/services@a48f5086676a2a91ae083ef5c341d639f0def8e9
+        uses: Lamassau/DevOps/.github/actions/services@a19049608166efc83cf55c29f403116bcb003411
         env:
           MATRIX: ${{ steps.contract.outputs.matrix }}
         with:
