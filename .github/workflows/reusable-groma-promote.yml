@@ -175,6 +175,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -196,10 +197,15 @@ jobs:
           DEPLOYMENT_ENVIRONMENT: ${{ inputs.to }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/environments/$DEPLOYMENT_ENVIRONMENT" | jq -e '.protection_rules | any(.type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Deploy the approved images and verify public endpoints
-        run: |
-          export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
-          toolkit/bin/groma internal-ci deploy
+        uses: Lamassau/DevOps/.github/actions/runtime@81dc5668159aaeec86d13c8aedaf8df0352ac493
+        with:
+          operation: deploy
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
