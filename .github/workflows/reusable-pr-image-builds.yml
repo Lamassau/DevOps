@@ -69,16 +69,14 @@ jobs:
     needs:
       - plan
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
-    timeout-minutes: 45
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: false
       matrix:
-        arch:
-          - amd64
-          - arm64
+        arch: ${{ fromJSON(vars.GROMA_PR_ARM64 == 'true' && '["amd64","arm64"]' || '["amd64"]') }}
         component: ${{ fromJSON(inputs.matrix_json) }}
     steps:
       - name: Use local worktree
