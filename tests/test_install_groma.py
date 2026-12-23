@@ -13,7 +13,7 @@ INSTALLER = Path(__file__).resolve().parents[1] / '.github/actions/install-groma
 REVISION = 'a' * 40
 
 class InstallTest(unittest.TestCase):
-    def run_install(self, ref='v2.0.0', prerelease=False, bad_checksum=False, bad_revision=False, allow_latest='true', programs=('groma',)):
+    def run_install(self, ref='v2.0.0', prerelease=False, bad_checksum=False, bad_revision=False, allow_latest='true', programs=('groma',), config=''):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'bin').mkdir()
@@ -50,7 +50,8 @@ elif a[:2] == ['release', 'download']:
 else: sys.exit(1)
 ''')
             for p in (root / 'bin').iterdir(): p.chmod(0o755)
-            env = dict(os.environ, FIXTURE=tmp, PATH=str(root/'bin')+os.pathsep+os.environ['PATH'], GROMA_REPOSITORY='Lamassau/groma', GROMA_REF=ref, ALLOW_LATEST=allow_latest, EXPECTED_CHECKSUM='', RUNNER_TEMP=tmp, GITHUB_WORKSPACE=tmp, GITHUB_OUTPUT=str(root/'output'))
+            (root / 'groma.yaml').write_text(config)
+            env = dict(os.environ, FIXTURE=tmp, GROMA_CONFIG=str(root/'groma.yaml'), PATH=str(root/'bin')+os.pathsep+os.environ['PATH'], GROMA_REPOSITORY='Lamassau/groma', GROMA_REF=ref, ALLOW_LATEST=allow_latest, EXPECTED_CHECKSUM='', RUNNER_TEMP=tmp, GITHUB_WORKSPACE=tmp, GITHUB_OUTPUT=str(root/'output'))
             result = subprocess.run(['bash', str(INSTALLER)], env=env, text=True, capture_output=True)
             installed = root / 'toolkit/bin'
             self.installed = sorted(p.name for p in installed.iterdir()) if installed.exists() else []
@@ -77,5 +78,15 @@ else: sys.exit(1)
                 result, output = self.run_install(**options)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(output, '')
+
+    def test_release_services_use_only_the_reviewed_build(self):
+        # The fixture serves a stable release, so the reviewed prerelease is refused.
+        result, output = self.run_install(config='release: {services: [web, api]}')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(output, '')
+        _, output = self.run_install(config='name: app')
+        self.assertIn('services=\n', output)
+        result, _ = self.run_install(config='release: {services: ["web\\nrevision=x"]}')
+        self.assertIn('Invalid release.services', result.stdout)
 
 if __name__ == '__main__': unittest.main()

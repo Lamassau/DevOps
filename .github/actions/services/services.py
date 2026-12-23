@@ -7,44 +7,42 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOTS = {
-    "twtri": {"api": "Backends/api", "web": "frontends/web"},
-    "earn-deal": {"activities-service": "backends/activities_service", "family-service": "backends/family_service",
-                  "identity-service": "backends/identity_service", "rewards-service": "backends/rewards_service",
-                  "ai-service": "workers/ai_worker", "earndeal-web": "frontends/earndeal_web"},
-    "ezmenu": {**{n+"-service": "backends/"+n+"_service" for n in ("identity","restaurant","commerce","ezmeal")},
-               **{n+"-web": "frontends/"+n+"_web" for n in ("ezmenu","operator","storefront")}},
-    "ezplates": {"ezplates": "."},
-    "futbalio": {**{n.replace("_","-"): "backends/"+n for n in
-                   ("identity_service","football_service","feud_service","ingestion_worker")},
-                 "futbalio-web": "frontends/futbalio_web"},
-    "notslyapp": {"web": "."},
-    "snotra": {"api": "api", "ui": "ui"},
-}
+# Optional file in the app repository: {"path prefix": ["service", ...]}. It names the
+# services built from files outside every service's own folder.
+SHARED_PATHS = Path(".github/service-paths.json")
 
 
-def affected(app, path):
-    roots = ROOTS[app]
+def load_app():
+    """Read the released services, their folders and the shared paths from the app checkout."""
+    config = json.loads(run("yq", "-o=json", ".", "groma.yaml"))
+    names = config["release"]["services"]
+    folders = {name: config["services"][name].get("configDir", "").rstrip("/") for name in names}
+    shared = json.loads(SHARED_PATHS.read_text()) if SHARED_PATHS.exists() else {}
+    unknown = {name for services in shared.values() for name in services} - set(names)
+    if unknown:
+        raise ValueError(f"{SHARED_PATHS} names unknown services: {', '.join(sorted(unknown))}")
+    return folders, shared
+
+
+def affected(folders, shared, path):
+    """Return the services to rebuild when this file changes."""
     if path.startswith(("docs/", ".github/", "test/", "tests/", "config/", "infra/")) or (
             "/" not in path and (path.endswith((".md", ".code-workspace")) or path in
             ("VERSION", "versions.yaml", "LICENSE", "groma.catalog.json", "toolchain.json"))):
         return set()
-    for name, root in roots.items():
-        if path.startswith(root+"/"):
+    for name, folder in folders.items():
+        if folder and path.startswith(folder+"/"):
             return {name}
-    if app == "twtri":
-        return {"api"}
-    if app == "snotra":
-        return {"ui"} if path.startswith("examples/") else {"api"} if path.startswith(("setup/", ".groma/")) else set(roots)
-    if app == "earn-deal" and path.startswith("backends/shared/"):
-        return set(roots)
-    if path.startswith(("backends/", "workers/")):
-        return {n for n,r in roots.items() if r.startswith(("backends/", "workers/"))}
-    if path.startswith("frontends/"):
-        return {n for n,r in roots.items() if r.startswith("frontends/")}
+    prefixes = [prefix for prefix in shared if path.startswith(prefix)]
+    if prefixes:
+        return set(shared[max(prefixes, key=len)])
+    for group in (("backends/", "workers/"), ("frontends/",)):
+        members = {n for n,f in folders.items() if f.startswith(group)}
+        if members and path.startswith(group):
+            return members
     if path.startswith(("storage/database/", "services/mysql/")):
         return set()
-    return set(roots)
+    return set(folders)
 
 
 def bump(version, rank):
@@ -67,8 +65,9 @@ def git(*args):
     return run("git", *args)
 
 
-def plan(app, state, sha, matrix):
-    if set(ROOTS[app]) != set(state["services"]) or set(ROOTS[app]) != {m["service"] for m in matrix}:
+def plan(state, sha, matrix):
+    folders, shared = load_app()
+    if set(folders) != set(state["services"]) or set(folders) != {m["service"] for m in matrix}:
         raise ValueError("Review changed application service inventory")
     base = state["source"]
     git("merge-base", "--is-ancestor", base, sha)
@@ -76,7 +75,7 @@ def plan(app, state, sha, matrix):
     for commit in git("rev-list","--first-parent",base+".."+sha).splitlines():
         message = git("show","-s","--format=%B",commit)
         files = git("diff","--no-renames","--name-only","-z",commit+"^1",commit).split("\0")
-        for name in set().union(*(affected(app,p) for p in files if p)):
+        for name in set().union(*(affected(folders,shared,p) for p in files if p)):
             changes.setdefault(name, []).append((severity(message),commit))
     changed = []
     for row in matrix:
@@ -129,11 +128,10 @@ def alias(image, tag, value):
 
 def main():
     repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
-    app = repo.lower().split("/")[1]
     branch = "origin/service-releases"
     state = json.loads(git("show",branch+":versions.yaml"))
     matrix = json.loads(os.environ["MATRIX"])
-    selected, changes = plan(app,state,sha,matrix)
+    selected, changes = plan(state,sha,matrix)
     if sys.argv[1] == "plan":
         with open(os.environ["GITHUB_OUTPUT"],"a") as out:
             print("selected="+json.dumps(selected,separators=(",",":")),file=out)

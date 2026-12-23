@@ -90,7 +90,7 @@ def main():
             raise ValueError("Deployment verification failed")
         release = result["release"]
     name = ENV["GITHUB_REPOSITORY"].split("/")[1].lower().replace("-", "")
-    app = next(a for a in inventory(config, target) if a["name"] == name and a["environment"] == env)
+    app = next(a for a in inventory(config, target) if a["name"].replace("-", "") == name and a["environment"] == env)
     record = snapshot(app, release)
     print("IDEAS_RUNTIME_V1 " + base64.b64encode(json.dumps(record, separators=(",", ":")).encode()).decode())
     with open(ENV["GITHUB_STEP_SUMMARY"], "a") as out:

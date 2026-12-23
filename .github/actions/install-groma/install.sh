@@ -10,13 +10,18 @@ esac
 ref="$GROMA_REF"
 # Resolve only published stable releases. Revision inputs remain supported so
 # validation and deployment jobs install exactly the same reviewed artifact.
-# Only the reviewed, checksummed service-selection build may use this channel.
+# An app that lists release.services in groma.yaml releases each service on its own.
+# Only the reviewed, checksummed service-selection build may do that.
+services=""
+if [[ -f "$GROMA_CONFIG" ]]; then
+  services=$(yq -o=json '.release.services // []' "$GROMA_CONFIG" | jq -r 'sort | join(",")')
+fi
+[[ "$services" =~ ^([a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*)?$ ]] || { echo "::error::Invalid release.services in groma.yaml"; exit 1; }
 selective=false
-case "${GITHUB_REPOSITORY:-}" in
-  lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezPlates|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
-    [[ "$GROMA_REPOSITORY" == Lamassau/groma ]]
-    selective=true ;;
-esac
+if [[ -n "$services" ]]; then
+  [[ "$GROMA_REPOSITORY" == Lamassau/groma ]]
+  selective=true
+fi
 if [[ "$selective" == true ]]; then
   ref=a0750d881ca37883857080d5511d1d4bbc5e2b53
   tag="dev-$ref"
@@ -85,5 +90,5 @@ with tarfile.open(sys.argv[1], "r:gz") as archive:
 PY
 [[ "$("$binary" version)" == "${tag#v}" ]]
 [[ "$("$binary" --revision)" == "$ref" ]]
-printf 'revision=%s\nchecksum=%s\n' "$ref" "$checksum" >> "$GITHUB_OUTPUT"
+printf 'revision=%s\nchecksum=%s\nservices=%s\n' "$ref" "$checksum" "$services" >> "$GITHUB_OUTPUT"
 printf 'Installed %s %s\n' "$program" "$ref"

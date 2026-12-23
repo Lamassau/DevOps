@@ -13,6 +13,9 @@ inputs:
   checksum:
     description: Optional archive checksum from an earlier job
     default: ''
+  config:
+    description: The checked-out app's groma.yaml, relative to the workspace
+    default: app/groma.yaml
   token:
     description: GitHub API token (the caller's token works for public releases)
     required: true
@@ -23,6 +26,9 @@ outputs:
   checksum:
     description: Verified archive SHA-256
     value: ${{ steps.install.outputs.checksum }}
+  services:
+    description: Comma-separated release.services from groma.yaml; empty when the app releases as a whole
+    value: ${{ steps.install.outputs.services }}
 runs:
   using: composite
   steps:
@@ -32,6 +38,7 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
         GROMA_REPOSITORY: ${{ inputs.repository }}
         GROMA_REF: ${{ inputs.ref }}
+        GROMA_CONFIG: ${{ github.workspace }}/${{ inputs.config }}
         ALLOW_LATEST: ${{ inputs.allow-latest }}
         EXPECTED_CHECKSUM: ${{ inputs.checksum }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"

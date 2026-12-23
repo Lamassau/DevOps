@@ -4,28 +4,30 @@ inputs:
   operation:
     required: true
     description: Groma operation
+  services:
+    default: ''
+    description: Comma-separated services the app releases on their own (the services output of install-groma)
 runs:
   using: composite
   steps:
     - shell: bash
       env:
         OPERATION: ${{ inputs.operation }}
+        RELEASE_SERVICES: ${{ inputs.services }}
       run: |
         set -euo pipefail
         eval "$(ssh-agent -s)" >/dev/null
         trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
         export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
-        case "${GITHUB_REPOSITORY,,}" in
-          lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
-            [[ "$GROMA_TOOLKIT_REF" == a0750d881ca37883857080d5511d1d4bbc5e2b53 ]]
-            export GROMA_APP_IMAGES="ghcr.io/${GITHUB_REPOSITORY,,}-"
-            GROMA_APP_NAMES=$(python3 -I "$GITHUB_ACTION_PATH/catalog.py" "${GITHUB_REPOSITORY,,}")
-            export GROMA_APP_NAMES
-            export GROMA_FULL_APP=false
-            if [[ "$GITHUB_REF_NAME" =~ ^dev-latest-${GITHUB_SHA}-[0-9]+-[0-9]+-full$ ]]; then
-              export GROMA_FULL_APP=true
-            fi ;;
-        esac
+        if [[ -n "$RELEASE_SERVICES" ]]; then
+          [[ "$GROMA_TOOLKIT_REF" == a0750d881ca37883857080d5511d1d4bbc5e2b53 ]]
+          export GROMA_APP_IMAGES="ghcr.io/${GITHUB_REPOSITORY,,}-"
+          export GROMA_APP_NAMES="$RELEASE_SERVICES"
+          export GROMA_FULL_APP=false
+          if [[ "$GITHUB_REF_NAME" =~ ^dev-latest-${GITHUB_SHA}-[0-9]+-[0-9]+-full$ ]]; then
+            export GROMA_FULL_APP=true
+          fi
+        fi
         result=$(mktemp)
         trap 'rm -f "$result"; ssh-agent -k >/dev/null 2>&1 || true' EXIT
         if [[ "$OPERATION" == inventory ]]; then
@@ -34,7 +36,6 @@ runs:
         else
           toolkit/bin/groma-deploy internal-ci "$OPERATION" | tee "$result"
         fi
-        case "${GITHUB_REPOSITORY,,}" in
-          lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
-            python3 -I "$GITHUB_ACTION_PATH/runtime.py" "$result" ;;
-        esac
+        if [[ -n "$RELEASE_SERVICES" ]]; then
+          python3 -I "$GITHUB_ACTION_PATH/runtime.py" "$result"
+        fi
