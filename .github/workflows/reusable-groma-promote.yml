@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@fd8f90aa78aedf3a48d91daae0a80b7fc2d32aee
+        uses: Lamassau/DevOps/.github/actions/install-groma@5e3f499dc644eae9064f20aa2238a690cfc73e24
         with:
           ref: ${{ inputs.groma-ref }}
           token: ${{ secrets.GROMA_TOKEN || github.token }}
@@ -178,7 +178,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@fd8f90aa78aedf3a48d91daae0a80b7fc2d32aee
+        uses: Lamassau/DevOps/.github/actions/install-groma@5e3f499dc644eae9064f20aa2238a690cfc73e24
         with:
           ref: ${{ needs.plan.outputs.toolkit_ref }}
           token: ${{ secrets.GROMA_TOKEN || github.token }}
@@ -196,7 +196,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Deploy the approved images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@fd8f90aa78aedf3a48d91daae0a80b7fc2d32aee
+        uses: Lamassau/DevOps/.github/actions/runtime@5e3f499dc644eae9064f20aa2238a690cfc73e24
         with:
           operation: deploy
           services: ${{ steps.groma.outputs.services }}

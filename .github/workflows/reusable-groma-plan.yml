@@ -64,7 +64,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@fd8f90aa78aedf3a48d91daae0a80b7fc2d32aee
+        uses: Lamassau/DevOps/.github/actions/install-groma@5e3f499dc644eae9064f20aa2238a690cfc73e24
         with:
           ref: ${{ inputs.groma-ref }}
           allow-development-build: ${{ inputs.environment == 'dev' }}
