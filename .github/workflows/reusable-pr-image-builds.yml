@@ -36,7 +36,10 @@ permissions:
 jobs:
   plan:
     name: Build plan
-    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     outputs:
       build: ${{ steps.plan.outputs.build }}
       pr: ${{ steps.plan.outputs.pr }}
@@ -60,28 +63,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ inputs.pr_number }}
         run: python3 "${{ inputs.release_script_path }}" plan
-      - name: Record the PR identity for manual build discovery
-        if: inputs.record_build_proof && steps.plan.outputs.build == 'true' && env.ACT != 'true'
-        env:
-          PR_NUMBER: ${{ steps.plan.outputs.pr }}
-          PR_HEAD: ${{ steps.plan.outputs.head }}
-        run: |
-          python3 -c 'import json, os; open("build-proof.json", "w").write(json.dumps({"pr": os.environ["PR_NUMBER"], "head": os.environ["PR_HEAD"]}))'
-      - uses: actions/upload-artifact@v6
-        if: inputs.record_build_proof && steps.plan.outputs.build == 'true' && env.ACT != 'true'
-        with:
-          name: build-proof-${{ steps.plan.outputs.pr }}-${{ steps.plan.outputs.head }}
-          path: build-proof.json
-          retention-days: 14
   publish:
-    name: Build ${{ matrix.component.image }} (${{ matrix.arch }})
-    if: needs.plan.outputs.build == 'true'
+    name: Build ${{ matrix.component.image }} (${{ matrix.arch }}) [ghcr:${{ needs.plan.outputs.pr }}:${{ needs.plan.outputs.head }}]
+    if: needs.plan.outputs.build == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs:
       - plan
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
     timeout-minutes: 45
     permissions:
       contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -98,33 +89,7 @@ jobs:
         with:
           fetch-depth: 1
           ref: ${{ inputs.pr_number != '' && format('refs/pull/{0}/merge', inputs.pr_number) || github.ref }}
-      - uses: docker/setup-buildx-action@v4
-      - name: Build image
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.component.context }}
-          file: ${{ matrix.component.dockerfile }}
-          target: ${{ matrix.component.target }}
-          build-args: ${{ matrix.component.build_args }}
-          platforms: linux/${{ matrix.arch }}
-          tags: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=0.0.0-pr.${{ needs.plan.outputs.pr }}
-            org.opencontainers.image.created=${{ github.event.repository.updated_at }}
-            org.opencontainers.image.title=${{ matrix.component.image }}
-            org.opencontainers.image.url=https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          cache-from: ${{ env.ACT != 'true' && format('type=gha,scope={0}-{1}', matrix.component.image, matrix.arch) || '' }}
-          cache-to: ${{ env.ACT != 'true' && format('type=gha,mode=max,scope={0}-{1}', matrix.component.image, matrix.arch) || '' }}
-          load: true
-          push: false
-      - name: Save built image without rebuilding
-        if: env.ACT != 'true'
-        env:
-          IMAGE: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
-        run: docker save --output "$RUNNER_TEMP/image.tar" "$IMAGE"
-      - name: Record source tree and artifact provenance
+      - name: Record source tree and image provenance
         env:
           PR_NUMBER: ${{ needs.plan.outputs.pr }}
           PR_HEAD: ${{ needs.plan.outputs.head }}
@@ -132,24 +97,60 @@ jobs:
         run: |-
           python3 "${{ inputs.release_script_path }}" proof --image "${{ matrix.component.image }}" --arch "${{ matrix.arch }}"
           mv proof.json "$RUNNER_TEMP/proof.json"
-      - name: Save image for publishing after merge
+      - name: Build image with Podman
+        shell: bash
+        env:
+          FILE: ${{ matrix.component.dockerfile }}
+          TARGET: ${{ matrix.component.target }}
+          PLATFORM: linux/${{ matrix.arch }}
+          CONTEXT: ${{ matrix.component.context }}
+          IMAGE: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
+          BUILD_ARGS: ${{ matrix.component.build_args }}
+          LABELS: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=0.0.0-pr.${{ needs.plan.outputs.pr }}
+            org.opencontainers.image.created=${{ github.event.repository.updated_at }}
+            org.opencontainers.image.title=${{ matrix.component.image }}
+            org.opencontainers.image.url=https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          target_opts=()
+          [[ -z "$TARGET" ]] || target_opts+=(--target "$TARGET")
+          opts=()
+          while IFS= read -r value; do
+            [[ -z "$value" ]] || opts+=(--build-arg "$value")
+          done <<< "$BUILD_ARGS"
+          while IFS= read -r value; do
+            [[ -z "$value" ]] || opts+=(--label "$value")
+          done <<< "$LABELS"
+          opts+=(--label "io.lamassau.proof=$(jq -c . "$RUNNER_TEMP/proof.json")"
+                 --label "org.opencontainers.image.revision=$(git rev-parse HEAD)"
+                 --label "io.lamassau.run=$GITHUB_RUN_ID")
+          podman build --format docker -f "$FILE" "${target_opts[@]}" --platform "$PLATFORM" "${opts[@]}" -t "$IMAGE" "$CONTEXT"
+      - name: Push native candidate to GHCR
         if: env.ACT != 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: image-${{ matrix.component.image }}-${{ matrix.arch }}
-          path: |-
-            ${{ runner.temp }}/image.tar
-            ${{ runner.temp }}/proof.json
-          retention-days: 30
-          compression-level: 0
-          if-no-files-found: error
+        shell: bash
+        env:
+          PR: ${{ needs.plan.outputs.pr }}
+          TOKEN: ${{ github.token }}
+          SERVICE: ${{ matrix.component.image }}
+          ARCH: ${{ matrix.arch }}
+          IMAGE: local/${{ matrix.component.image }}:pr-${{ needs.plan.outputs.pr }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          auth=$(mktemp -d)
+          trap 'rm -rf "$auth"' EXIT
+          printf '%s' "$TOKEN" | podman login --authfile "$auth/auth.json" -u "$GITHUB_ACTOR" --password-stdin ghcr.io
+          ref="ghcr.io/${GITHUB_REPOSITORY,,}-ci/$SERVICE:run-$GITHUB_RUN_ID-$ARCH-pr-$PR"
+          podman push --authfile "$auth/auth.json" --digestfile "$auth/digest" "$IMAGE" "docker://$ref"
+          echo "$ref @ $(cat "$auth/digest")" >> "$GITHUB_STEP_SUMMARY"
   gate:
     name: Image build result
     if: ${{ always() }}
     needs:
       - plan
       - publish
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     permissions:
       contents: read
       statuses: write

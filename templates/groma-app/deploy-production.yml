@@ -1,4 +1,4 @@
-# Managed by Groma from Lamassau/DevOps templates/groma-app; `groma workspace ci --apply` rewrites it.
+# Managed by Groma from Lamassau/DevOps templates/groma-app; `groma workflows --apply` rewrites it.
 # Change the template in Lamassau/DevOps, not this file.
 # A v*.*.* tag on a main commit promotes what staging runs to production,
 # with no rebuild, and adds the git tag and "production" to those images in GHCR.
@@ -7,7 +7,7 @@
 #   - add config/production.yaml for the environment;
 #   - set the GitHub variables GROMA_STAGING_TARGET and GROMA_PRODUCTION_TARGET (user@host or kube context);
 #   - create the GitHub environment production (production must have required reviewers: they approve each deploy).
-# GROMA_DEV_TARGET and GROMA_REF work as in deploy-dev.yml.
+# GROMA_DEV_TARGET works as in deploy-dev.yml.
 name: Production
 on:
   push:
@@ -22,13 +22,12 @@ jobs:
       contents: read
       actions: read
       packages: write
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-promote.yml@v1
     with:
       from: staging
       to: production
       from-target: "${{ vars.GROMA_STAGING_TARGET }}"
       to-target: "${{ vars.GROMA_PRODUCTION_TARGET }}"
-      groma-ref: "${{ vars.GROMA_PRODUCTION_REF || vars.GROMA_REF || 'v2.0.0' }}"
       config-path: groma.yaml
       require-branch: main
       image-tags: production
@@ -42,12 +41,11 @@ jobs:
       contents: read
       actions: read
       packages: write # required by the reusable workflow build job, which rollback skips
-    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v0.1.1
+    uses: Lamassau/DevOps/.github/workflows/reusable-groma-deploy.yml@v1
     with:
       environment: production
       overlay: production
       expected-target: "${{ vars.GROMA_PRODUCTION_TARGET }}"
-      groma-ref: "${{ vars.GROMA_PRODUCTION_REF || vars.GROMA_REF || 'v2.0.0' }}"
       config-path: groma.yaml
       rollback: true
     secrets:

@@ -1,0 +1,19 @@
+name: Application service releases
+description: Plan or publish the verified subset of the Groma image matrix
+inputs:
+  operation:
+    description: plan or publish
+    required: true
+outputs:
+  selected:
+    description: Changed image definitions
+    value: ${{ steps.services.outputs.selected }}
+runs:
+  using: composite
+  steps:
+    - id: services
+      shell: bash
+      working-directory: app
+      env:
+        OPERATION: ${{ inputs.operation }}
+      run: python3 -I "$GITHUB_ACTION_PATH/services.py" "$OPERATION"
