@@ -46,101 +46,29 @@ Groma binary version and image digests are independent of the workflow tag.
 ## What this repo provides
 
 - Parameterized reusable workflows (`workflow_call`) for:
-  - additional validation
-  - release preview checks
   - PR image builds
-  - merged PR publication (no rebuild)
   - release PR preparation (manual or on `main`)
   - Groma apps: build and deploy, the plan on pull requests, and promotion between environments (see [Groma workflows](#groma-workflows))
-- Shared setup composite action:
-  - Node + pnpm setup with optional install
 
 ## Structure
 
-- `.github/workflows/reusable-release-preview.yml`
-- `.github/workflows/reusable-validation.yml`
 - `.github/workflows/reusable-pr-image-builds.yml`
-- `.github/workflows/reusable-release-publish.yml`
 - `.github/workflows/reusable-release-prepare.yml`
 - `.github/workflows/reusable-groma-deploy.yml`
 - `.github/workflows/reusable-groma-plan.yml`
 - `.github/workflows/reusable-groma-promote.yml`
-- `.github/actions/setup-node-pnpm/action.yml`
 - `.github/actions/install-groma/action.yml`
 
 ## Consumer usage
 
 In each app repository, create thin wrappers that call these workflows.
 
-Example:
-
-```yaml
-name: PR release preview
-on:
-  pull_request_target:
-    branches: [develop]
-    types: [opened, edited, synchronize, reopened, ready_for_review]
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
-  statuses: write
-jobs:
-  preview:
-    uses: Lamassau/DevOps/.github/workflows/reusable-release-preview.yml@v1
-    with:
-      base_branch: develop
-      release_script_path: .github/release/release.py
-      version_file: VERSION
-      changelog_file: CHANGELOG.md
-```
-
-Additional validation example. The commands are the application's own; it runs
-on pull requests into `develop` so the suite actually gates a merge, and stays
-dispatchable for a manual re-run:
-
-```yaml
-name: Additional validation
-on:
-  pull_request:
-    branches:
-      - develop
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - ready_for_review
-    paths-ignore:
-      - VERSION
-      - CHANGELOG.md
-  workflow_dispatch:
-permissions:
-  contents: read
-concurrency:
-  group: validate-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-jobs:
-  validate:
-    uses: Lamassau/DevOps/.github/workflows/reusable-validation.yml@v1
-    with:
-      commands: |
-        pnpm install --frozen-lockfile
-        pnpm lint
-        pnpm typecheck
-        pnpm test
-        pnpm build
-```
-
-`commands` runs as a single `set -euo pipefail` shell, so the first failing
-command stops the ones after it. Order them cheapest and most diagnostic first,
-or split them across several callers if every check should report independently.
+See [`examples/caller-workflows/`](examples/caller-workflows).
 
 ## Application migration notes
 
 - Preserve workflow filenames, events, concurrency groups, and existing required status contexts (e.g. `PR build` and `Release preview`).
 - `reusable-pr-image-builds.yml` accepts a service matrix, preserving native architecture builds, labels, GHCR provenance, and the final status. A custom compiler pipeline can remain in the app.
-- `reusable-release-preview.yml` runs the release helper from the trusted base branch only; PR code is never executed by this privileged preview.
-- `reusable-release-publish.yml` publishes reviewed, previously built GHCR images; no rebuild or new deployment trigger is introduced.
 - Secrets remain in caller GitHub environments or repositories; do not use implicit secret inheritance.
 
 ## Required caller expectations
@@ -175,7 +103,7 @@ Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one 
 | `rc-*` (such as `rc-1.4.0`) | `main` | Promotes the images dev runs to staging, with no rebuild | `staging`, the git tag |
 | `v*.*.*` (such as `v1.4.0`) | `main` | Promotes the images staging runs to production, after the `production` environment's reviewers approve | `production`, the git tag |
 
-A tag on a commit that is not on its branch fails the run. Promotion also checks that each promoted image was built from a commit on `main` (the `org.opencontainers.image.revision` label the deploy workflow sets), so code that only reached `develop` can't reach staging. The seven Ideas-sync apps build on `develop` instead of on the tag; see [Ideas-sync dev releases](#ideas-sync-dev-releases). To deploy:
+A tag on a commit that is not on its branch fails the run. Promotion also checks that each promoted image was built from a commit on `main` (the `org.opencontainers.image.revision` label the deploy workflow sets), so code that only reached `develop` can't reach staging. Apps that release each service on its own build on `develop` instead of on the tag; see [Per-service dev releases](#per-service-dev-releases). To deploy:
 
 ```sh
 git tag dev-42 && git push origin dev-42      # on a develop commit
@@ -248,12 +176,25 @@ repository. The build job runs the script before registry login and uses the
 native Docker builder to consume the base image. Other services keep their
 standard multi-platform Buildx builds.
 
-### Ideas-sync dev releases
+### Per-service dev releases
 
-The seven Ideas-sync apps are listed by name in the shared `v1` workflows. For dev, they build and deploy in two separate steps:
+An app that lists its services in `groma.yaml` releases each one on its own. No app is named in this repository:
 
-1. **A push to `develop` builds and doesn't deploy.** The workflow compares the commit with the app's last recorded release (`versions.yaml` on the app's `service-releases` branch) and builds only the services that changed. It returns them in its `selected` output. A job in the app's own workflow then runs the `services` action with `operation: publish`. That job tags every service's image with the commit, moves `latest` and records the release.
+```yaml
+release:
+  services: [web, api]
+```
+
+Add it only once the app runs in dev and has a `service-releases` branch with a `versions.yaml`: these deploys update services that are already running. For dev, building and deploying are then two separate steps:
+
+1. **A push to `develop` builds and doesn't deploy.** The workflow compares the commit with the app's last recorded release (`versions.yaml` on the app's `service-releases` branch) and builds only the services that changed. It returns them in its `selected` output. A service owns its `configDir` folder; a file outside those folders counts for the services that share it. A job in the app's own workflow then runs the `services` action with `operation: publish`. That job tags every service's image with the commit, moves `latest` and records the release.
 2. **A `dev-*` tag deploys and doesn't build.** For every service, the image tagged with the commit must be the same one as `latest`. The deploy passes those exact digests to Groma, and a mismatch stops it. So tag the newest published `develop` commit, after its publish job has finished.
+
+When the default for shared files is wrong, the app says which services use them in `.github/service-paths.json`. The longest matching prefix wins, and `""` matches every remaining file:
+
+```json
+{"examples/": ["web"], "setup/": ["api"]}
+```
 
 Some dev tags do something else. `SHA` is the full SHA of the tagged commit:
 

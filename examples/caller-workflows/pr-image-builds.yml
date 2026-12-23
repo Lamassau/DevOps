@@ -30,7 +30,7 @@ jobs:
       release_script_path: .github/release/release.py
       pr_number: ${{ inputs.pr || '' }}
       matrix_json: >-
-        [{"image":"earndeal_web","context":".","dockerfile":"frontends/earndeal_web/Dockerfile","target":"runner","build_args":""},
+        [{"image":"web","context":".","dockerfile":"frontends/web/Dockerfile","target":"runner","build_args":""},
          {"image":"identity_service","context":".","dockerfile":"deploy/images/service.Dockerfile","target":"runner","build_args":"SERVICE=identity"},
          {"image":"family_service","context":".","dockerfile":"deploy/images/service.Dockerfile","target":"runner","build_args":"SERVICE=family"},
          {"image":"rewards_service","context":".","dockerfile":"deploy/images/service.Dockerfile","target":"runner","build_args":"SERVICE=rewards"},
