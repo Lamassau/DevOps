@@ -1,0 +1,50 @@
+name: Configure database backups
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        type: choice
+        required: true
+        options: [data, apps]
+permissions:
+  contents: read
+concurrency: production-data-setup
+jobs:
+  setup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.GROMA_ADMIN_RUNNER || 'groma-admin' }}
+    environment: infrastructure-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host services and verify the first backup
+        env:
+          TARGET: ${{ inputs.host }}
+          HOSTS: ${{ vars.PRODUCTION_HOSTS }}
+          KNOWN: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+          KEY: ${{ secrets.PROVISION_SSH_KEY }}
+          DATA: ${{ secrets.DATABASE_CONFIG }}
+          SQLITE: ${{ vars.SQLITE_FILES }}
+          BACKUP: ${{ secrets.RESTIC_ENV }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/environments/infrastructure-production" | jq -e '.protection_rules | any(.type=="required_reviewers" and (.reviewers|length>0))' >/dev/null
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          addr=$(jq -er --arg key "$TARGET" '.[$key]' <<<"$HOSTS")
+          [[ "$addr" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          printf '%s\n' "$KEY" >"$dir/key"
+          printf '%s\n' "$KNOWN" >"$dir/known"
+          mkdir "$dir/files"
+          cp infrastructure/host/{backup.py,install.sh,databases.py} "$dir/files/"
+          printf '%s\n' "$BACKUP" >"$dir/files/backup.env"
+          if [[ "$TARGET" == data ]]; then
+            printf '%s' "$DATA" >"$dir/files/data.json"
+          else
+            printf '%s' "$SQLITE" >"$dir/files/sqlite.json"
+          fi
+          tar -C "$dir/files" -cf - . | ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known" "root@$addr" \
+            'set -eu; p=$(mktemp -d); trap "rm -rf $p" EXIT; tar -xf - -C "$p"; bash "$p/install.sh" "$p"'

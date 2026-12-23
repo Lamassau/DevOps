@@ -12,6 +12,10 @@ on:
         description: Application services selected for publication
         value: ${{ jobs.validate.outputs.selected }}
     inputs:
+      deploy-published:
+        description: Verify the complete published develop SHA against GHCR and deploy without building
+        type: boolean
+        default: false
       environment:
         description: dev, staging or production; production must have required reviewers
         required: true
@@ -114,7 +118,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@5e3f499dc644eae9064f20aa2238a690cfc73e24
+        uses: Lamassau/DevOps/.github/actions/install-groma@4117a2988da81090648ff529570b4d5a96c15de5
         with:
           ref: ${{ inputs.groma-ref }}
           allow-development-build: ${{ inputs.environment == 'dev' }}
@@ -133,10 +137,16 @@ jobs:
           if [[ "$status" != identical && "$status" != behind ]]; then
             echo "::error::$GITHUB_REF_NAME ($SHA) is not on $BRANCH; tag a commit on $BRANCH"; exit 1
           fi
+      - name: Validate publication handoff
+        if: inputs.deploy-published
+        env:
+          ALLOWED: ${{ inputs.build && inputs.environment == 'dev' && inputs.overlay == 'dev' && inputs.require-branch == 'develop' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && steps.groma.outputs.services != '' }}
+        run: test "$ALLOWED" = true
       - name: Select dev image source
         id: mode
         if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/dev-'))
         env:
+          DEPLOY_PUBLISHED: ${{ inputs.deploy-published }}
           RELEASE_SERVICES: ${{ steps.groma.outputs.services }}
         run: |
           set -euo pipefail
@@ -147,7 +157,11 @@ jobs:
           fi
           case "$GITHUB_REF_NAME" in
             develop)
-              echo 'only=true' >> "$GITHUB_OUTPUT" ;;
+              if [[ "$DEPLOY_PUBLISHED" == true ]]; then
+                echo 'reuse=true' >> "$GITHUB_OUTPUT"
+              else
+                echo 'only=true' >> "$GITHUB_OUTPUT"
+              fi ;;
             dev-inventory-*)
               [[ "$GITHUB_REF_NAME" =~ ^dev-inventory-${GITHUB_SHA}-[0-9]+$ ]]
               echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
@@ -186,10 +200,11 @@ jobs:
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
+          GROMA_INFRASTRUCTURE: ${{ vars.GROMA_INFRASTRUCTURE }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
       - name: Select affected service builds
         id: delta
-        if: github.ref == 'refs/heads/develop' && steps.mode.outputs.registry == 'true'
+        if: github.ref == 'refs/heads/develop' && steps.mode.outputs.registry == 'true' && !inputs.deploy-published
         uses: Lamassau/DevOps/.github/actions/services@5e3f499dc644eae9064f20aa2238a690cfc73e24
         env:
           MATRIX: ${{ steps.contract.outputs.matrix }}
@@ -429,7 +444,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@5e3f499dc644eae9064f20aa2238a690cfc73e24
+        uses: Lamassau/DevOps/.github/actions/install-groma@4117a2988da81090648ff529570b4d5a96c15de5
         with:
           ref: ${{ needs.validate.outputs.toolkit_ref }}
           allow-development-build: ${{ inputs.environment == 'dev' }}
@@ -441,6 +456,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Ignore superseded development releases
+        if: inputs.deploy-published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/develop" --jq .sha)" = "$GITHUB_SHA"
       - name: Pin existing dev images from the tagged commit
         if: "!startsWith(github.ref, 'refs/tags/dev-inventory-') && (needs.validate.outputs.registry == 'true' || needs.validate.outputs.reuse == 'true')"
         env:
@@ -544,7 +564,7 @@ jobs:
           test -x "$dir/bws"
           echo "$dir" >> "$GITHUB_PATH"
       - name: Deploy pinned images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@5e3f499dc644eae9064f20aa2238a690cfc73e24
+        uses: Lamassau/DevOps/.github/actions/runtime@be8f4ad577caa0f4b95f9801533e335c08f0b5a2
         with:
           operation: ${{ startsWith(github.ref, 'refs/tags/dev-inventory-') && 'inventory' || 'deploy' }}
           services: ${{ steps.groma.outputs.services }}
@@ -559,6 +579,7 @@ jobs:
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
+          GROMA_INFRASTRUCTURE: ${{ vars.GROMA_INFRASTRUCTURE }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
       - name: Remove temporary vault inputs
         if: always()
@@ -580,7 +601,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@5e3f499dc644eae9064f20aa2238a690cfc73e24
+        uses: Lamassau/DevOps/.github/actions/install-groma@4117a2988da81090648ff529570b4d5a96c15de5
         with:
           ref: ${{ inputs.groma-ref }}
           allow-development-build: ${{ inputs.environment == 'dev' }}
@@ -646,7 +667,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Roll back and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@5e3f499dc644eae9064f20aa2238a690cfc73e24
+        uses: Lamassau/DevOps/.github/actions/runtime@be8f4ad577caa0f4b95f9801533e335c08f0b5a2
         with:
           operation: rollback
           services: ${{ steps.groma.outputs.services }}
@@ -657,6 +678,7 @@ jobs:
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
+          GROMA_INFRASTRUCTURE: ${{ vars.GROMA_INFRASTRUCTURE }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
       - name: Remove temporary vault inputs
         if: always()

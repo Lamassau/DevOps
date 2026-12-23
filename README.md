@@ -1,5 +1,7 @@
 # Lamassau DevOps
 
+See [CI delivery and infrastructure](infrastructure/README.md) for app-owned environments, optional staging, backups and the Kubernetes migration.
+
 Central reusable GitHub Actions for Lamassau repositories.
 
 The `v1` workflow tag tracks compatible releases, starting with `v1.0.0`.
@@ -101,23 +103,27 @@ Groma apps deploy only from CI; `groma deploy` and `groma rollback` refuse to ru
 
 Apps built with [Groma](https://github.com/Lamassau/groma) call these. Each one installs the `groma-deploy` program from a Groma release, verifies its SHA-256 checksum and embedded revision, and runs `groma-deploy internal-ci`, which checks that the app's resolved target matches the expected one before doing anything.
 
-**Git tags decide what deploys.** Deploys run only in CI, from these tags:
+**Deployments run in CI.** Per-service callers publish changed images on develop. Set `GROMA_AUTO_DEPLOY_DEV=true` to verify the complete commit against GHCR and deploy it after publication. The default leaves dev running its last deployment.
+
+For a release without a local push, select **Production** in Actions, choose main and select **promote**. The plan uses dev by default. To introduce staging, run **Staging** first and then set `GROMA_PROMOTE_FROM=staging` with matching source credentials. Release commits and image revisions must be on main. Review the plan before approving production. See the [rollout guide](infrastructure/README.md) for the complete setup.
+
+The following tag triggers remain available.
 
 | Tag | On a commit of | Does | GHCR tags added |
 |---|---|---|---|
-| `dev-*` (such as `dev-42`) | `develop` | Builds each service, pushes it and deploys dev | the commit SHA, `dev`, the git tag |
+| `dev-*` (such as `dev-42`) | `develop` | Reuses published images for per-service apps. Classic apps build and deploy | the commit SHA, `dev`, the git tag |
 | `rc-*` (such as `rc-1.4.0`) | `main` | Promotes the images dev runs to staging, with no rebuild | `staging`, the git tag |
-| `v*.*.*` (such as `v1.4.0`) | `main` | Promotes the images staging runs to production, after the `production` environment's reviewers approve | `production`, the git tag |
+| `v*.*.*` (such as `v1.4.0`) | `main` | Promotes dev or the configured staging release to production, after the `production` environment's reviewers approve | `production`, the git tag |
 
 A tag on a commit that is not on its branch fails the run. Promotion also checks that each promoted image was built from a commit on `main` (the `org.opencontainers.image.revision` label the deploy workflow sets), so code that only reached `develop` can't reach staging. Apps that release each service on its own build on `develop` instead of on the tag; see [Per-service dev releases](#per-service-dev-releases). To deploy:
 
 ```sh
 git tag dev-42 && git push origin dev-42      # on a develop commit
 git tag rc-1.4.0 && git push origin rc-1.4.0  # on main, after develop is merged
-git tag v1.4.0 && git push origin v1.4.0      # on main, once staging looks right
+git tag v1.4.0 && git push origin v1.4.0      # on main, after verifying the selected source
 ```
 
-To go back, open the environment's workflow in the app's Actions tab (**Dev**, **Staging** or **Production**) and click **Run workflow**: run by hand, it puts back the release that environment ran before its current one (the application release, never database contents). Production waits for its reviewers.
+To go back, open the environment's workflow in the app's Actions tab (**Dev**, **Staging** or **Production**) and click **Run workflow**. Select **rollback** in Staging or Production. Dev rolls back on manual runs. This restores the release that environment ran before its current one (the application release, never database contents). Production waits for its reviewers.
 
 **Risky changes** are a plan that removes a service or changes storage (a volume renamed, moved or resized). Groma refuses them unless told they are expected:
 
@@ -147,8 +153,8 @@ Each app calls them from small workflow files whose templates are in [`templates
 
 1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Use the reviewed `@v1` tag for shared workflows, or an exact version tag to freeze updates.
 2. **Groma access:** set `GROMA_TOKEN` with Contents: read on the Groma repository.
-3. **Groma version:** one file sets it for every app: [`groma-version`](.github/actions/install-groma/groma-version). It holds a stable version (`vX.Y.Z`) or a commit of Groma's `develop` branch. Only dev accepts a development build; staging and production need a stable release. A caller can pass `groma-ref` to try another version. All jobs of a run install the same revision and check the same archive checksum.
-4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
+3. **Groma version:** the installer defaults to [`groma-version`](.github/actions/install-groma/groma-version). It holds a stable version (`vX.Y.Z`) or a commit of Groma's `develop` branch. Only dev accepts a development build; staging and production need a stable release. Portable callers can override the installer with `GROMA_STABLE_REF`. Verify or clear older overrides when upgrading. All jobs of a run install the same revision and check the same archive checksum.
+4. **Promotion** defaults to dev as the source. Set GROMA_PROMOTE_FROM=staging to add the optional staging step. Only configure staging targets and approvals if used. Promotion also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. Use separate source and target credentials as described in the [rollout guide](infrastructure/README.md).
 5. **Tags:** protect the `dev-*`, `rc-*` and `v*.*.*` tag patterns (Settings → Rules → Rulesets → Tag targets) so only people allowed to deploy can push them.
 
 **Changing them:** `groma-deploy internal-ci` is the interface between these files and Groma. When Groma changes that command's inputs, change these workflows in the same release.

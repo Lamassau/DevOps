@@ -1,0 +1,64 @@
+name: Infrastructure
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [plan, apply]
+        required: true
+        default: plan
+      reviewed:
+        description: SHA256 of the reviewed JSON resource changes (apply only)
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: production-infrastructure
+  cancel-in-progress: false
+jobs:
+  infrastructure:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: infrastructure-production
+    defaults:
+      run:
+        working-directory: infrastructure/digitalocean
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.10.6
+          tofu_wrapper: false
+      - name: Compare against the reviewed plan and refuse deletions
+        env:
+          DIGITALOCEAN_TOKEN: ${{ secrets.DO_TOKEN }}
+          SPACES_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_KEY_ID }}
+          SPACES_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.STATE_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.STATE_SECRET_KEY }}
+          STATE_BUCKET: ${{ vars.STATE_BUCKET }}
+          TF_VAR_region: ${{ vars.DO_REGION || 'nyc3' }}
+          TF_VAR_key_id: ${{ vars.DO_KEY_ID }}
+          TF_VAR_admin_cidr: ${{ vars.ADMIN_CIDR }}
+          TF_VAR_backup_bucket: ${{ vars.BACKUP_BUCKET }}
+          TF_VAR_cluster: ${{ vars.ENABLE_CLUSTER || 'false' }}
+          TF_VAR_k8s_version: ${{ vars.K8S_VERSION }}
+          OPERATION: ${{ inputs.operation }}
+          REVIEWED: ${{ inputs.reviewed }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TF_VAR_region" =~ ^[a-z]+[0-9]+$ && "$STATE_BUCKET" != "$TF_VAR_backup_bucket" ]]
+          tofu init -input=false -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$TF_VAR_region" -backend-config="endpoints={s3=\"https://$TF_VAR_region.digitaloceanspaces.com\"}"
+          tofu validate
+          tofu plan -input=false -out=proposed
+          tofu show -json proposed | jq -e 'all(.resource_changes[]?; .change.actions | index("delete") == null)' >/dev/null
+          hash=$(tofu show -json proposed | jq -cS '.resource_changes' | sha256sum | cut -d' ' -f1)
+          echo "Plan fingerprint $hash" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$OPERATION" == apply ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/environments/infrastructure-production" | jq -e '.protection_rules | any(.type=="required_reviewers" and (.reviewers|length>0))' >/dev/null
+            [[ "$hash" == "$REVIEWED" ]]
+            tofu apply -input=false proposed
+          fi
