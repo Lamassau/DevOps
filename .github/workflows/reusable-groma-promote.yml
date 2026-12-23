@@ -44,8 +44,12 @@ on:
       GROMA_TOKEN:
         description: Read-only access to the Groma repository, whose releases these workflows install
         required: false
+      SOURCE_SSH_PRIVATE_KEY:
+        required: false
+      SOURCE_KUBECONFIG:
+        required: false
       SSH_PRIVATE_KEY:
-        description: Deploy key; when the source is a Compose host, it must reach the source host too
+        description: Target plan key. Use a separate SOURCE_SSH_PRIVATE_KEY for Compose sources.
         required: false
       SSH_KNOWN_HOSTS:
         required: false
@@ -102,11 +106,16 @@ jobs:
         id: plan
         run: |
           export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
           toolkit/bin/groma-deploy internal-ci promote > "$RUNNER_TEMP/groma-promote.json"
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
+          GROMA_INFRASTRUCTURE: ${{ vars.GROMA_INFRASTRUCTURE }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
+          GROMA_SOURCE_SSH_KEY: ${{ secrets.SOURCE_SSH_PRIVATE_KEY }}
+          GROMA_SOURCE_KUBECONFIG: ${{ secrets.SOURCE_KUBECONFIG }}
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
@@ -121,11 +130,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ inputs.require-branch }}
+          SERVICES: ${{ steps.groma.outputs.services }}
           IMAGES: ${{ steps.plan.outputs.images }}
         run: |
           set -euo pipefail
           # Only this repository's GHCR images carry the revision label the deploy workflow sets.
           own="ghcr.io/${GITHUB_REPOSITORY,,}-"
+          if [[ -n "$SERVICES" ]]; then
+            jq -e --arg services "$SERVICES" --arg prefix "$own" '
+              (keys == ($services|split(",")|sort)) and
+              all(to_entries[]; .key as $name | .value | startswith($prefix+$name+"@sha256:"))
+            ' <<< "$IMAGES" >/dev/null || { echo "::error::Incomplete or foreign image set"; exit 1; }
+          fi
           while IFS= read -r image; do
             [[ "$image" == "$own"* ]] || continue
             revision="$(skopeo inspect --config "docker://$image" |
@@ -196,13 +212,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Deploy the approved images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@5e3f499dc644eae9064f20aa2238a690cfc73e24
+        uses: Lamassau/DevOps/.github/actions/runtime@be8f4ad577caa0f4b95f9801533e335c08f0b5a2
         with:
           operation: deploy
           services: ${{ steps.groma.outputs.services }}
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
+          GROMA_INFRASTRUCTURE: ${{ vars.GROMA_INFRASTRUCTURE }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
           GROMA_IMAGES: ${{ needs.plan.outputs.images }}
           GROMA_PLAN_REVISION: ${{ needs.plan.outputs.revision }}
@@ -213,8 +230,8 @@ jobs:
           GROMA_KUBECONFIG: ${{ secrets.KUBECONFIG }}
   tag:
     needs: [plan, deploy]
-    # After the deploy, or straight after the plan when the target already runs these images.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped' && needs.plan.outputs.changed != 'true') }}
+    # Never publish production tags from an unapproved no-op.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.deploy.result == 'success' }}
     runs-on: ${{ github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:

@@ -1,5 +1,7 @@
 # Lamassau DevOps
 
+See [CI delivery and infrastructure](infrastructure/README.md) for app-owned environments, optional staging, backups and the Kubernetes migration.
+
 Central reusable GitHub Actions for Lamassau repositories.
 
 The `v1` workflow tag tracks compatible releases, starting with `v1.0.0`.
