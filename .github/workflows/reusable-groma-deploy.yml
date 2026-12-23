@@ -220,8 +220,8 @@ jobs:
   build:
     needs: validate
     if: inputs.build && needs.validate.outputs.reuse != 'true' && needs.validate.outputs.selected != '[]'
-    runs-on: ${{ (needs.validate.outputs.registry == 'true' || contains(matrix.platformsText, 'arm64')) && 'ubuntu-24.04' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
-    timeout-minutes: 45
+    runs-on: ${{ matrix.platformsText == 'linux/arm64' && 'ubuntu-24.04-arm' || needs.validate.outputs.registry == 'true' && 'ubuntu-24.04' || (github.event.repository.private == true && github.event_name != 'pull_request_target' && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LAMASSAU_RUNNER_MODE == 'local' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'lamassau-runners'))) && fromJSON('["self-hosted","linux","x64","lamassau-gaa"]') || 'ubuntu-24.04') }}
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -242,6 +242,10 @@ jobs:
           PLATFORMS: ${{ matrix.platformsText }}
         run: |
           set -euo pipefail
+          case "$PLATFORMS:$RUNNER_ARCH" in
+            linux/amd64:X64|linux/arm64:ARM64) ;;
+            *) echo "::error::Set build.platforms to one native target per service"; exit 1 ;;
+          esac
           hook="app/scripts/groma-build/$SERVICE.sh"
           if [[ -f "$hook" ]]; then
             [[ "$PLATFORMS" == linux/amd64 ]] || { echo "::error::Native image preparation requires linux/amd64 on this runner"; exit 1; }
@@ -258,8 +262,6 @@ jobs:
         env:
           SERVICE: ${{ matrix.service }}
         run: bash "scripts/groma-build/$SERVICE.sh"
-      - uses: docker/setup-qemu-action@v3
-        if: runner.environment == 'github-hosted' && steps.native.outputs.enabled != 'true'
       - uses: docker/setup-buildx-action@v3
         id: buildx
         if: runner.environment == 'github-hosted' && steps.native.outputs.enabled != 'true'
@@ -311,10 +313,22 @@ jobs:
             done
             echo "GROMA_EOF"
           } >> "$GITHUB_OUTPUT"
+      - name: Reuse backend dependency layers across services
+        if: runner.environment == 'github-hosted' && steps.native.outputs.enabled != 'true' && startsWith(matrix.dockerfile, 'backends/')
+        id: layers
+        env:
+          CONTEXT: ${{ matrix.context }}
+        run: |
+          set -euo pipefail
+          scope="backend-$RUNNER_ARCH-$(printf %s "$CONTEXT" | sha256sum | cut -c1-16)"
+          echo "from=type=gha,scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "to=type=gha,scope=$scope,mode=max,ignore-error=true,timeout=2m" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         if: runner.environment == 'github-hosted'
         id: hosted-image
         with:
+          cache-from: ${{ steps.layers.outputs.from }}
+          cache-to: ${{ steps.layers.outputs.to }}
           builder: ${{ steps.native.outputs.enabled == 'true' && 'default' || steps.buildx.outputs.name }}
           context: app/${{ matrix.context }}
           file: app/${{ matrix.dockerfile }}

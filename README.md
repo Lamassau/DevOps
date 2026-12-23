@@ -209,3 +209,9 @@ Some dev tags do something else. `SHA` is the full SHA of the tagged commit:
 
 - **To redeploy,** push a new `dev-*` tag on the same commit, or rerun the `deploy / deploy` job of its last run. The Dev workflow's **Run workflow** button rolls back instead.
 - **Only dev works this way.** Promotion and rollback are the same as for every other app.
+
+### Native image builds
+
+Specify one platform in each Groma build definition, normally `platforms: [linux/amd64]`. PR checks default to AMD64. Set the app repository variable `GROMA_PR_ARM64=true` to also test on native ARM64. For an ARM64 release target, set the service platform to linux/arm64 and verify the target hosts and any native preparation hooks support it. Promotion reuses the resulting digest. The workflow does not combine architectures or run emulation.
+
+Build jobs have a 20-minute limit. Hosted Buildx backend jobs import and export intermediate layers using the GitHub Actions cache shared by build context and architecture. Cache misses rebuild normally. Native base-image hooks use the local Docker builder.
