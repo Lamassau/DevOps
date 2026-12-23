@@ -3,11 +3,17 @@
 Central reusable GitHub Actions for Lamassau repositories.
 
 The `v1` workflow tag tracks compatible releases, starting with `v1.0.0`.
-Groma deployment templates pin stable **v2.0.0**. The installer accepts stable
-version tags or commits belonging to published stable releases, verifies archive
-checksums and embedded revisions, and rejects prereleases. `latest` resolves a
-stable release and is permitted only for dev. Version 2.0.0 removes the old local
-development loop, Enki and app-ops jobs; review Groma's changelog before migration.
+One file, [`groma-version`](.github/actions/install-groma/groma-version), sets the
+Groma version every app deploys with. The installer verifies the release's archive
+checksum and embedded revision. Only dev accepts a development build of Groma.
+
+Who does what:
+
+| Repository | Owns |
+|---|---|
+| Each app | What runs and where: `groma.yaml`, `config/ENV.yaml` and small workflow files that call this repository |
+| Lamassau/groma | Reading `groma.yaml`, running the app locally, and the `groma-deploy` program used here |
+| Lamassau/DevOps (here) | Building, publishing, deploying, promoting and rolling back in CI |
 
 ## Runner selection
 
@@ -81,10 +87,10 @@ See [`examples/caller-workflows/`](examples/caller-workflows).
 
 ## Provider-aware remote deployment
 
-The deploy workflow optionally checks out a private workspace (inputs `workspace-repository` and `workspace-ref`), pins the validated workspace revision and passes it to Groma. Its deployment job is bound to the caller's GitHub Environment. Store all credentials in the private caller repository or environment, never this public repository.
+Everything about where and how an app runs is in the app's own repository: `groma.yaml` and `config/ENV.yaml`. The deploy job is bound to the caller's GitHub Environment. Store all credentials in the private caller repository or environment, never this public repository.
 
-- Repository secret (read-only checkout): `IDEAS_SYNC_TOKEN` for a private workspace. Public Groma releases use the caller’s built-in GitHub token. Private Groma releases require the caller’s read-only `GROMA_TOKEN`.
-- Environment secrets: `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` (or `KUBECONFIG` for legacy Kubernetes targets).
+- Repository secret `GROMA_TOKEN`: Contents: read on the private Groma repository, whose releases these workflows install.
+- Reaching a Compose host: `host.address`, `host.hostKey` and `host.sshKey` in the app's `groma.yaml` are enough when the key is in the vault. Without them, set the environment secrets `SSH_KNOWN_HOSTS` and `SSH_PRIVATE_KEY`. A Kubernetes target needs `KUBECONFIG`.
 - KeePassXC: set environment variables `GROMA_VAULT_REPOSITORY`, `GROMA_VAULT_REF`, `GROMA_VAULT_FILE` and environment secret `GROMA_VAULT_TOKEN`; alternatively provide the encrypted database via `GROMA_VAULT_B64` if it fits GitHub's secret size limit. Supply `GROMA_VAULT_PASSWORD`, or base64-encoded password file `GROMA_VAULT_PASSWORD_FILE_B64`, and optionally a key file `GROMA_VAULT_KEY_FILE_B64`. A key-only database can omit the password. Keep key files separate from the encrypted database.
 - Bitwarden: set environment secret `BWS_ACCESS_TOKEN`, and environment variables `BWS_VERSION` and `BWS_SHA256` for the reviewed official Linux CLI release ZIP (see [Bitwarden CLI](https://bitwarden.com/help/secrets-manager-cli/)). The downloaded binary is digest-verified before use.
 - The provider-aware CI contract resolves and provisions only after verifying the reviewed Compose target and storage plan. The vault files are private temporary files, not artifacts. Production requires the environment approval policy and pinned images; ordinary builds and PR workflows do not receive remote vault credentials.
@@ -129,44 +135,35 @@ Protected services (`protectedServices` in `groma.yaml`) stay out of reach in pr
 | `reusable-groma-plan.yml` | Posts on a pull request what merging would change, as one comment updated on each push. With `build: true`, it also lists the services the merge rebuilds. Changes nothing. | The app's `deploy-dev.yml`, on pull requests |
 | `reusable-groma-promote.yml` | Promotes the images one environment runs to another. A plan job writes the plan to the run summary; a deploy job waits for the target GitHub environment's reviewers, then deploys exactly those images, bound to the plan. A last job adds `image-tags` and the git tag to those images in GHCR. | The app's `deploy-staging.yml` (`rc-*` tags) and `deploy-production.yml` (`v*.*.*` tags) |
 
-Each app calls them from small workflow files whose templates are in [`templates/groma-app/`](templates/groma-app/README.md): `deploy-dev.yml`, `deploy-staging.yml` and `deploy-production.yml`. The workspace's `apps.yaml` points Groma at that folder:
+Each app calls them from small workflow files whose templates are in [`templates/groma-app/`](templates/groma-app/README.md): `deploy-dev.yml`, `deploy-staging.yml` and `deploy-production.yml`. `groma new` writes them into a new app, and `groma workflows --apply` updates them in the app you run it in. **To change what every app runs, change a template here**, merge it, then run that command in each app. Deleting a template removes that file from the app too.
 
-```yaml
-ci:
-  templates: Lamassau/DevOps/templates/groma-app@v1
-```
-
-`groma new` writes them into a new app, and `groma workspace ci --apply` writes them into every app in `apps.yaml` and commits them there (you push). **To change what every app runs, change a template here**, merge it, then run `groma workspace ci --apply`. Deleting a template removes that file from every app.
-
-**Inputs** (all take `groma-ref`, a stable Groma tag or published stable commit, or `latest` stable for dev, and `groma-repository`, default `Lamassau/groma`):
+**Inputs** (all take an optional `groma-ref`; see [Groma version](#one-time-setup)):
 - deploy and plan: `environment`, `expected-target`, `config-path`, `overlay`, `build`, `services`; deploy also takes `require-branch`, `image-tags`, `allow-risky` and `rollback`;
 - promote: `from`, `to`, `from-target`, `to-target`, `config-path`, `require-branch`, `image-tags`;
 
-**Secrets:** `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` (Compose hosts) or `KUBECONFIG`; `IDEAS_SYNC_TOKEN` for private workspace access; optional `BUILD_SECRETS` for deploy.
+**Secrets:** `GROMA_TOKEN`; `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` when `groma.yaml` doesn't name the host key and SSH key, or `KUBECONFIG`; the vault secrets above; optional `BUILD_SECRETS` for deploy.
 
 ### One-time setup
 
 1. **Allow the shared workflows.** Public reusable workflows can be called by apps under other owners if their Actions policy allows them. Keep caller repositories and secrets private. Use the reviewed `@v1` tag for shared workflows, or an exact version tag to freeze updates.
-2. **Groma access:** public releases use the built-in token; private releases require `GROMA_TOKEN` with Contents: read on the Groma repository. For a private workspace, supply `IDEAS_SYNC_TOKEN` with Contents: read on that repository.
-3. **Groma version:** all templates default to stable `v2.0.0`, optionally overridden by environment-specific variables. Staging and production require a stable tag or published stable commit SHA, using `GROMA_STAGING_REF` / `GROMA_PRODUCTION_REF`, then `GROMA_REF`, then the generated default. Validation and deploy jobs use the same revision and archive checksum.
+2. **Groma access:** set `GROMA_TOKEN` with Contents: read on the Groma repository.
+3. **Groma version:** one file sets it for every app: [`groma-version`](.github/actions/install-groma/groma-version). It holds a stable version (`vX.Y.Z`) or a commit of Groma's `develop` branch. Only dev accepts a development build; staging and production need a stable release. A caller can pass `groma-ref` to try another version. All jobs of a run install the same revision and check the same archive checksum.
 4. **Promotion** also needs the target's `config/<env>.yaml`, the variables `GROMA_STAGING_TARGET` / `GROMA_PRODUCTION_TARGET`, and GitHub environments `staging`, `staging-approval` and `production`; `production` and `staging-approval` must have required reviewers. `SSH_PRIVATE_KEY` must reach the source host as well as the target.
 5. **Tags:** protect the `dev-*`, `rc-*` and `v*.*.*` tag patterns (Settings → Rules → Rulesets → Tag targets) so only people allowed to deploy can push them.
 
-**Changing them:** `groma-deploy internal-ci` is the interface between these files and Groma. When Groma changes that command's inputs, change these workflows in the same release. Groma releases made before `groma-deploy` existed (up to `v2.0.0`) have the same commands in `groma`; `install-groma` then installs that program under the name `groma-deploy`.
+**Changing them:** `groma-deploy internal-ci` is the interface between these files and Groma. When Groma changes that command's inputs, change these workflows in the same release.
 
-The workflows pin `install-groma` and `runtime` to a commit of this repository. After changing either action, commit it first, then update the pins in a second commit, and merge without squashing so the pinned commit stays.
+**Moving to a newer Groma:** put the version or commit in `groma-version`. The workflows pin `install-groma` and `runtime` to a commit of this repository. After changing either action (`groma-version` included), commit it first, then update the pins in a second commit, and merge without squashing so the pinned commit stays.
 
 ### Build-time configuration contract
 
-The deployment workflow validates the selected environment using the pinned
-workspace revision before it changes anything.
+The deployment workflow validates the selected environment before it changes anything.
 
 Numbered dev/stage environments select the same environment-family vault by
-default but use distinct `apps/<app>/<environment>/...` entries. When the
-reviewed private workspace names a `keepassxc:` SSH key, the deploy step loads
-it into an isolated agent (with an optional vault-backed passphrase);
-`SSH_KNOWN_HOSTS` remains required. `SSH_PRIVATE_KEY` is an alternative for
-hosts without a vault key reference. Enki is optional; `ENKI_URL` and
+default but use distinct `apps/<app>/<environment>/...` entries. When `host.sshKey` in the app's
+`groma.yaml` names a key in the vault, the deploy step loads it into an isolated
+SSH agent. Pull requests never get the vault, so for such an app the plan
+workflow checks the configuration and doesn't read the host. Enki is optional; `ENKI_URL` and
 `ENKI_OVERRIDES` are optional environment variables and its scoped credentials
 can be read from the environment vault.
 

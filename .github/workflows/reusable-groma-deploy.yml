@@ -1,6 +1,6 @@
 name: Reusable Groma build and deploy
 # With rollback: true it puts back the previous release instead (see the rollback job).
-# Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
+# Kept in Lamassau/DevOps. It installs a verified Groma release
 # and calls `groma-deploy internal-ci`; keep it in step with that command's inputs.
 on:
   workflow_call:
@@ -20,14 +20,10 @@ on:
         description: Exact user@host (Compose) or Kubernetes context matching the effective GROMa config
         required: true
         type: string
-      groma-repository:
-        description: Repository publishing Groma releases
-        type: string
-        default: Lamassau/groma
       groma-ref:
-        description: Stable Groma version or released commit SHA, or latest stable for dev
-        required: true
+        description: Stable Groma version or commit SHA; empty uses the version in the install-groma action
         type: string
+        default: ''
       config-path:
         type: string
         default: groma.yaml
@@ -35,14 +31,6 @@ on:
         description: Optional environment name (config/NAME.yaml)
         type: string
         default: ''
-      workspace-repository:
-        description: Optional private workspace repository containing apps.yaml and non-secret policy
-        type: string
-        default: ''
-      workspace-ref:
-        description: Workspace revision or branch (resolved and pinned before deployment)
-        type: string
-        default: main
       build:
         description: Build and push images. false deploys the committed deploy/locks/<env>.yaml (see groma promote)
         type: boolean
@@ -69,10 +57,7 @@ on:
         default: false
     secrets:
       GROMA_TOKEN:
-        description: Optional read-only token for a private Groma repository; public releases use the caller token
-        required: false
-      IDEAS_SYNC_TOKEN:
-        description: Read-only access to the private workspace repository
+        description: Read-only access to the Groma repository, whose releases these workflows install
         required: false
       GROMA_VAULT_TOKEN:
         description: Environment-scoped read-only access to the encrypted vault repository
@@ -121,7 +106,6 @@ jobs:
       project: ${{ steps.contract.outputs.project }}
       toolkit_ref: ${{ steps.groma.outputs.revision }}
       toolkit_checksum: ${{ steps.groma.outputs.checksum }}
-      workspace_ref: ${{ steps.workspace-revision.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -132,19 +116,9 @@ jobs:
         id: groma
         uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
-          repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
-          allow-latest: ${{ inputs.environment == 'dev' }}
+          allow-development-build: ${{ inputs.environment == 'dev' }}
           token: ${{ secrets.GROMA_TOKEN || github.token }}
-      - name: Check out private workspace metadata
-        if: inputs.workspace-repository != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.workspace-repository }}
-          ref: ${{ inputs.workspace-ref }}
-          path: workspace
-          token: ${{ secrets.IDEAS_SYNC_TOKEN }}
-          persist-credentials: false
       - name: Require the commit on the release branch
         if: inputs.require-branch != ''
         env:
@@ -191,11 +165,6 @@ jobs:
               echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
             *) echo 'reuse=true' >> "$GITHUB_OUTPUT" ;;
           esac
-      - name: Record workspace revision
-        id: workspace-revision
-        if: inputs.workspace-repository != ''
-        working-directory: workspace
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Keep risky changes behind a review outside dev
         if: inputs.allow-risky && (inputs.environment == 'production' || inputs.environment == 'prod' || startsWith(inputs.environment, 'stag'))
         run: |
@@ -207,7 +176,6 @@ jobs:
       - name: Validate typed environment configuration
         working-directory: app
         env:
-          GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
           DEPLOYMENT_ENVIRONMENT: ${{ inputs.environment }}
         run: ../toolkit/bin/groma-deploy config validate --env "$DEPLOYMENT_ENVIRONMENT"
       - name: Validate build definitions and target
@@ -217,7 +185,6 @@ jobs:
           toolkit/bin/groma-deploy internal-ci contract
         env:
           APP_ROOT: ${{ github.workspace }}/app
-          GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
           GROMA_INPUT: ${{ toJSON(inputs) }}
       - name: Select affected service builds
@@ -464,20 +431,10 @@ jobs:
         id: groma
         uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
-          repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.validate.outputs.toolkit_ref }}
-          allow-latest: false
+          allow-development-build: ${{ inputs.environment == 'dev' }}
           token: ${{ secrets.GROMA_TOKEN || github.token }}
           checksum: ${{ needs.validate.outputs.toolkit_checksum }}
-      - name: Check out the validated workspace revision
-        if: inputs.workspace-repository != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.workspace-repository }}
-          ref: ${{ needs.validate.outputs.workspace_ref }}
-          path: workspace
-          token: ${{ secrets.IDEAS_SYNC_TOKEN }}
-          persist-credentials: false
       - uses: docker/login-action@v3
         if: needs.validate.outputs.registry == 'true' || needs.validate.outputs.reuse == 'true'
         with:
@@ -594,7 +551,6 @@ jobs:
         env:
           APP_ROOT: ${{ github.workspace }}/app
           IMAGE_DIRECTORY: ${{ github.workspace }}/image-records
-          GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
           GROMA_VAULT_PASSWORD: ${{ secrets.GROMA_VAULT_PASSWORD }}
           BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
           ENKI_URL: ${{ vars.ENKI_URL }}
@@ -626,19 +582,9 @@ jobs:
         id: groma
         uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
-          repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
-          allow-latest: ${{ inputs.environment == 'dev' }}
+          allow-development-build: ${{ inputs.environment == 'dev' }}
           token: ${{ secrets.GROMA_TOKEN || github.token }}
-      - name: Check out private workspace metadata
-        if: inputs.workspace-repository != ''
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.workspace-repository }}
-          ref: ${{ inputs.workspace-ref }}
-          path: workspace
-          token: ${{ secrets.IDEAS_SYNC_TOKEN }}
-          persist-credentials: false
       - name: Recheck production approval policy
         if: inputs.environment == 'production' || inputs.environment == 'prod'
         env:
@@ -706,7 +652,6 @@ jobs:
           services: ${{ steps.groma.outputs.services }}
         env:
           APP_ROOT: ${{ github.workspace }}/app
-          GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}
           GROMA_VAULT_PASSWORD: ${{ secrets.GROMA_VAULT_PASSWORD }}
           GROMA_SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           GROMA_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}

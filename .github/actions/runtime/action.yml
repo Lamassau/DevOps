@@ -20,7 +20,6 @@ runs:
         trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
         export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
         if [[ -n "$RELEASE_SERVICES" ]]; then
-          [[ "$GROMA_TOOLKIT_REF" == a0750d881ca37883857080d5511d1d4bbc5e2b53 ]]
           export GROMA_APP_IMAGES="ghcr.io/${GITHUB_REPOSITORY,,}-"
           export GROMA_APP_NAMES="$RELEASE_SERVICES"
           export GROMA_FULL_APP=false

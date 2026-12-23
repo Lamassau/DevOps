@@ -1,5 +1,5 @@
 name: Reusable Groma promote
-# Kept in Lamassau/DevOps. It installs a verified Groma release from groma-repository at groma-ref
+# Kept in Lamassau/DevOps. It installs a verified Groma release
 # and calls `groma-deploy internal-ci`; keep it in step with that command's inputs.
 # Promotes what one environment runs to the next: the plan job reads the images
 # the source runs (its image lock, or its active release) and plans the target
@@ -25,14 +25,10 @@ on:
         description: Exact user@host (Compose) or Kubernetes context of the target environment
         required: true
         type: string
-      groma-repository:
-        description: Repository publishing Groma releases
-        type: string
-        default: Lamassau/groma
       groma-ref:
-        description: Stable Groma version or released commit SHA, or latest stable for dev
-        required: true
+        description: Stable Groma version or commit SHA; empty uses the version in the install-groma action
         type: string
+        default: ''
       config-path:
         type: string
         default: groma.yaml
@@ -46,7 +42,7 @@ on:
         default: ''
     secrets:
       GROMA_TOKEN:
-        description: Optional read-only token for a private Groma repository; public releases use the caller token
+        description: Read-only access to the Groma repository, whose releases these workflows install
         required: false
       SSH_PRIVATE_KEY:
         description: Deploy key; when the source is a Compose host, it must reach the source host too
@@ -86,9 +82,7 @@ jobs:
         id: groma
         uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
-          repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
-          allow-latest: false
           token: ${{ secrets.GROMA_TOKEN || github.token }}
       - name: Require the tagged commit on the release branch
         if: inputs.require-branch != ''
@@ -186,9 +180,7 @@ jobs:
         id: groma
         uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
-          repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.plan.outputs.toolkit_ref }}
-          allow-latest: false
           token: ${{ secrets.GROMA_TOKEN || github.token }}
           checksum: ${{ needs.plan.outputs.toolkit_checksum }}
       - name: Recheck production approval policy

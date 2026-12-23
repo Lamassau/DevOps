@@ -19,21 +19,14 @@ def checked(pattern, value):
     return value
 
 
-def inventory(config, target):
-    checked(r"[\w.-]+@[\w.-]+", target)
+def inventory(config, env):
+    """List the apps on the environment's host, reached the way the app's groma.yaml says."""
     with tempfile.TemporaryDirectory() as td:
         folder = Path(td)
         known = folder / "hosts"
-        known.write_text(ENV["GROMA_KNOWN_HOSTS"] + "\n")
+        known.write_text(ENV.get("GROMA_KNOWN_HOSTS", "") + "\n")
         options = f"UserKnownHostsFile {known}\nGlobalKnownHostsFile none\nStrictHostKeyChecking yes\nBatchMode yes\n"
-        workspace = ENV.get("GROMA_PIPELINE_WORKSPACE")
-        host = target.split("@")[1]
-        if workspace:
-            raw = subprocess.check_output(["yq", "-o=json", ".hosts", workspace + "/apps.yaml"])
-            entry = next(v for v in json.loads(raw).values() if v["ssh"] == target)
-            if entry.get("address"):
-                address = checked(r"[a-zA-Z0-9.:_-]+", entry["address"])
-                options += f"HostName {address}\nHostKeyAlias {host}\n"
+        # internal-ci already put the key in the SSH agent when groma.yaml names one in host.sshKey.
         if ENV.get("GROMA_SSH_KEY") and subprocess.run(["ssh-add", "-l"], capture_output=True).returncode:
             key = folder / "key"
             key.write_text(ENV["GROMA_SSH_KEY"] + "\n")
@@ -41,8 +34,9 @@ def inventory(config, target):
             options += f"IdentityFile {key}\nIdentitiesOnly yes\n"
         path = folder / "config"
         path.write_text(options)
-        command = ["toolkit/bin/groma-deploy", "apps", "--host", target, "--json"]
-        if config.get("to", config.get("environment")) in ("prod", "production"):
+        file = Path(ENV["APP_ROOT"]) / config.get("config-path", "groma.yaml")
+        command = ["toolkit/bin/groma-deploy", "apps", "--config", str(file), "--env", env, "--json"]
+        if env in ("prod", "production"):
             command.append("--allow-production")
         output = subprocess.check_output(command, env=dict(ENV, GROMA_SSH_CONFIG=str(path)), timeout=150)
         return json.loads(output)["apps"]
@@ -81,7 +75,6 @@ def snapshot(app, release):
 def main():
     config = json.loads(ENV["GROMA_INPUT"])
     env = config.get("to", config.get("environment"))
-    target = config.get("to-target", config.get("expected-target"))
     result = json.loads(Path(sys.argv[1]).read_text())
     if ENV["OPERATION"] == "inventory":
         release = result["currentRelease"]
@@ -90,7 +83,7 @@ def main():
             raise ValueError("Deployment verification failed")
         release = result["release"]
     name = ENV["GITHUB_REPOSITORY"].split("/")[1].lower().replace("-", "")
-    app = next(a for a in inventory(config, target) if a["name"].replace("-", "") == name and a["environment"] == env)
+    app = next(a for a in inventory(config, env) if a["name"].replace("-", "") == name and a["environment"] == env)
     record = snapshot(app, release)
     print("IDEAS_RUNTIME_V1 " + base64.b64encode(json.dumps(record, separators=(",", ":")).encode()).decode())
     with open(ENV["GITHUB_STEP_SUMMARY"], "a") as out:
