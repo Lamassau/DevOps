@@ -15,7 +15,7 @@ class Redeploy(unittest.TestCase):
                               ('-invalid', False), ('-123-1-extra', False)]:
             with self.subTest(suffix=suffix), tempfile.NamedTemporaryFile() as output:
                 result = subprocess.run(['bash', '-c', textwrap.dedent(code)], env={
-                    **os.environ, 'GITHUB_REPOSITORY': 'lnyousif/ezPlates',
+                    **os.environ, 'RELEASE_SERVICES': 'api,web',
                     'GITHUB_SHA': sha, 'GITHUB_REF_NAME': 'dev-latest-' + sha + suffix,
                     'GITHUB_OUTPUT': output.name})
                 self.assertEqual(result.returncode == 0, valid)

@@ -130,7 +130,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
+        uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -162,17 +162,15 @@ jobs:
       - name: Select dev image source
         id: mode
         if: inputs.environment == 'dev' && inputs.build && inputs.require-branch == 'develop' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/tags/dev-'))
+        env:
+          RELEASE_SERVICES: ${{ steps.groma.outputs.services }}
         run: |
           set -euo pipefail
-          case "${GITHUB_REPOSITORY,,}" in
-            lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
-              echo 'registry=true' >> "$GITHUB_OUTPUT" ;;
-            *)
-              case "$GITHUB_REF_NAME" in
-                dev-latest-*|dev-reuse-*) ;;
-                *) exit 0 ;;
-              esac ;;
-          esac
+          if [[ -n "$RELEASE_SERVICES" ]]; then
+            echo 'registry=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF_NAME" != dev-latest-* && "$GITHUB_REF_NAME" != dev-reuse-* ]]; then
+            exit 0
+          fi
           case "$GITHUB_REF_NAME" in
             develop)
               echo 'only=true' >> "$GITHUB_OUTPUT" ;;
@@ -225,7 +223,7 @@ jobs:
       - name: Select affected service builds
         id: delta
         if: github.ref == 'refs/heads/develop' && steps.mode.outputs.registry == 'true'
-        uses: Lamassau/DevOps/.github/actions/services@a19049608166efc83cf55c29f403116bcb003411
+        uses: Lamassau/DevOps/.github/actions/services@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         env:
           MATRIX: ${{ steps.contract.outputs.matrix }}
         with:
@@ -464,7 +462,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
+        uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.validate.outputs.toolkit_ref }}
@@ -589,9 +587,10 @@ jobs:
           test -x "$dir/bws"
           echo "$dir" >> "$GITHUB_PATH"
       - name: Deploy pinned images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
+        uses: Lamassau/DevOps/.github/actions/runtime@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
           operation: ${{ startsWith(github.ref, 'refs/tags/dev-inventory-') && 'inventory' || 'deploy' }}
+          services: ${{ steps.groma.outputs.services }}
         env:
           APP_ROOT: ${{ github.workspace }}/app
           IMAGE_DIRECTORY: ${{ github.workspace }}/image-records
@@ -625,7 +624,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
+        uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -701,9 +700,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Roll back and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
+        uses: Lamassau/DevOps/.github/actions/runtime@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
           operation: rollback
+          services: ${{ steps.groma.outputs.services }}
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_PIPELINE_WORKSPACE: ${{ inputs.workspace-repository != '' && format('{0}/workspace', github.workspace) || '' }}

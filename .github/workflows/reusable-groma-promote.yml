@@ -72,6 +72,7 @@ jobs:
     outputs:
       toolkit_ref: ${{ steps.groma.outputs.revision }}
       toolkit_checksum: ${{ steps.groma.outputs.checksum }}
+      services: ${{ steps.groma.outputs.services }}
       images: ${{ steps.plan.outputs.images }}
       revision: ${{ steps.plan.outputs.revision }}
       changed: ${{ steps.plan.outputs.changed }}
@@ -83,7 +84,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
+        uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ inputs.groma-ref }}
@@ -183,7 +184,7 @@ jobs:
           persist-credentials: false
       - name: Install verified groma-deploy
         id: groma
-        uses: Lamassau/DevOps/.github/actions/install-groma@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
+        uses: Lamassau/DevOps/.github/actions/install-groma@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
           repository: ${{ inputs.groma-repository }}
           ref: ${{ needs.plan.outputs.toolkit_ref }}
@@ -203,9 +204,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Deploy the approved images and verify public endpoints
-        uses: Lamassau/DevOps/.github/actions/runtime@dbfc45f01c0c92fe58d8854d9cd192ccfa3d9425
+        uses: Lamassau/DevOps/.github/actions/runtime@39293e2907495bc63f0ed76fe2b9515a4c000ae5
         with:
           operation: deploy
+          services: ${{ steps.groma.outputs.services }}
         env:
           APP_ROOT: ${{ github.workspace }}/app
           GROMA_TOOLKIT_REF: ${{ steps.groma.outputs.revision }}
@@ -235,20 +237,17 @@ jobs:
         env:
           IMAGES: ${{ needs.plan.outputs.images }}
           EXTRA_TAGS: ${{ inputs.image-tags }}
+          RELEASE_SERVICES: ${{ needs.plan.outputs.services }}
         run: |
           set -euo pipefail
           read -ra tags <<< "$EXTRA_TAGS"
-          # App version tags cannot overwrite independent service versions.
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            case "${GITHUB_REPOSITORY,,}" in
-              lnyousif/twtri|lnyousif/earn-deal|lnyousif/ezmenu|lnyousif/ezplates|lnyousif/futbalio|lnyousif/notslyapp|lnyousif/snotra)
-                if [[ "$GITHUB_REF_NAME" == v[0-9]* ]]; then
-                  tags+=("app-$GITHUB_REF_NAME")
-                else
-                  tags+=("$GITHUB_REF_NAME")
-                fi ;;
-              *) tags+=("$GITHUB_REF_NAME") ;;
-            esac
+            if [[ -n "$RELEASE_SERVICES" && "$GITHUB_REF_NAME" == v[0-9]* ]]; then
+              # An app version must not overwrite a service's own version tag.
+              tags+=("app-$GITHUB_REF_NAME")
+            else
+              tags+=("$GITHUB_REF_NAME")
+            fi
           fi
           [[ ${#tags[@]} -gt 0 ]] || exit 0
           own="ghcr.io/${GITHUB_REPOSITORY,,}-"
