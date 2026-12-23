@@ -19,7 +19,9 @@ runs:
         eval "$(ssh-agent -s)" >/dev/null
         trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
         export GROMA_INPUT="$(jq -c --arg ref "$GROMA_TOOLKIT_REF" '.["groma-ref"]=$ref' <<< "$GROMA_INPUT")"
-        if [[ -n "$RELEASE_SERVICES" ]]; then
+        # Selective service updates need an existing dev stack. Promotions
+        # carry a complete desired model, including on first deployment.
+        if [[ -n "$RELEASE_SERVICES" ]] && jq -e '.environment == "dev" and .rollback != true' <<<"$GROMA_INPUT" >/dev/null; then
           export GROMA_APP_IMAGES="ghcr.io/${GITHUB_REPOSITORY,,}-"
           export GROMA_APP_NAMES="$RELEASE_SERVICES"
           export GROMA_FULL_APP=false
@@ -35,6 +37,8 @@ runs:
         else
           toolkit/bin/groma-deploy internal-ci "$OPERATION" | tee "$result"
         fi
-        if [[ -n "$RELEASE_SERVICES" ]]; then
+        if jq -e '.target == "kubernetes"' "$result" >/dev/null; then
+          jq -er 'select(.verification.ok == true) | "Verified Kubernetes release " + .release' "$result" >> "$GITHUB_STEP_SUMMARY"
+        elif [[ -n "$RELEASE_SERVICES" ]]; then
           python3 -I "$GITHUB_ACTION_PATH/runtime.py" "$result"
         fi
